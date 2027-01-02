@@ -20,7 +20,7 @@ const (
 	ReasonCertEnded = "cert_ended"
 )
 
-// Certificates asks the sites of Nginx for their certificate, on this server. It
+// Certificates asks the sites of Nginx, Apache and Caddy for their certificate, on this server. It
 // warns when the automatic renewal should have happened long ago.
 func Certificates(server assess.Server) Check {
 	return newSecretCheck(server).certificates(time.Now)
@@ -28,14 +28,14 @@ func Certificates(server assess.Server) Check {
 
 func (c secretCheck) certificates(now func() time.Time) Check {
 	return Check{Name: "certificates", Kinds: []string{KindCertificate}, Run: func(ctx context.Context) (Result, error) {
-		if !c.hasAny("etc/nginx/nginx.conf", "usr/sbin/nginx", "usr/local/nginx", "usr/local/openresty") {
+		config, _, installed := c.webServers()
+		if !installed {
 			return Result{}, nil
 		}
 		local, err := c.local()
 		if err != nil {
 			return Result{}, err
 		}
-		config := readNginx(c.root)
 		result := Result{}
 		scan := secretScan{secretCheck: c, local: local, config: config, result: &Result{}, unchecked: map[string]bool{}}
 		scan.findDomains()

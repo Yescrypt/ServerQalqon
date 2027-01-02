@@ -31,6 +31,7 @@ var projectMarkers = []string{
 	"package.json", "composer.json", "pyproject.toml", "requirements.txt", "manage.py",
 	"composer.lock", "poetry.lock", "uv.lock", "Pipfile", "Pipfile.lock",
 	"venv/pyvenv.cfg", ".venv/pyvenv.cfg", "env/pyvenv.cfg",
+	"go.mod", "Gemfile", "Gemfile.lock", "wp-includes/version.php",
 }
 
 // projectReaderNames is what package inventory opens in a project besides the
@@ -40,6 +41,7 @@ var projectReaderNames = []string{
 	"venv", ".venv", "env", "lib", "lib64", "poetry.lock", "uv.lock", "Pipfile.lock",
 	"node_modules/.package-lock.json", "node_modules/.pnpm", "vendor/composer",
 	"venv/lib", "venv/lib64", ".venv/lib", ".venv/lib64", "env/lib", "env/lib64",
+	"wp-includes", "wp-content", "wp-content/plugins", "wp-content/themes",
 }
 
 // projectSpace is one tree of files: the host's or a container's. All paths
@@ -233,14 +235,34 @@ func (s *projectSpace) has(dir *os.Root, folder string, names ...string) bool {
 // ownerHas is has for files that hide other folders from the search. In a folder
 // that everybody may write to, only its owner and root may do that.
 func (s *projectSpace) ownerHas(dir *os.Root, folder string, names ...string) bool {
-	owner, known := projectOwner(dir.Stat("."))
+	info, err := dir.Stat(".")
+	owner, known := projectOwner(info, err)
 	return slices.ContainsFunc(names, func(name string) bool {
 		if !s.has(dir, folder, name) {
 			return false
 		}
+		if known && info.Mode().Perm()&0o022 == 0 {
+			return true // nobody else can put a file here, so its owner does not matter
+		}
 		uid, ok := projectOwner(dir.Lstat(name))
 		return known && ok && (uid == 0 || uid == owner)
 	})
+}
+
+// isGemHome finds the folder where RubyGems or Bundler installs. Most gems in it
+// have a Gemfile, but are no projects.
+func (s *projectSpace) isGemHome(dir *os.Root, folder string) bool {
+	owner, known := projectOwner(dir.Stat("."))
+	for _, name := range []string{"specifications", "extensions"} {
+		if !known || s.check(path.Join(folder, name)) != nil {
+			return false
+		}
+		info, err := dir.Lstat(name)
+		if uid, ok := projectOwner(info, err); !ok || !info.IsDir() || uid != 0 && uid != owner {
+			return false
+		}
+	}
+	return true
 }
 
 // onlyMarksModules finds folders whose package.json describes no project.

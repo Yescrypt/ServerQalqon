@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -24,7 +25,9 @@ import (
 )
 
 const (
-	dockerSocket       = "/var/run/docker.sock"
+	engineDocker = "docker"
+	enginePodman = "podman" // its socket answers the same questions in the same form
+
 	dockerTimeout      = 10 * time.Second // for one request
 	dockerMaxList      = 16 << 20
 	dockerMaxContainer = 4 << 20
@@ -36,6 +39,23 @@ const (
 	WarnDockerMissing    = "docker: not installed"
 	WarnDockerNotRunning = "docker: not running"
 )
+
+// The warnings about Podman. Without Podman on the server there is none, and
+// with it there is no WarnDockerMissing: its containers are there or unknown.
+const (
+	WarnPodmanNotRunning = "podman: its socket is not active, its containers are not checked"
+	// Only with the projects. It hides nothing that was known before.
+	WarnPodmanRootless = "podman: containers of users other than root are not checked"
+)
+
+// containerEngines tells where the engines are, so that tests can use others.
+type containerEngines struct {
+	docker, podman string // sockets
+	podmanProgram  string
+	userRuntime    string // has a folder for every user who is logged in or has services
+}
+
+var hostEngines = containerEngines{"/var/run/docker.sock", "/run/podman/podman.sock", "/usr/bin/podman", "/run/user"}
 
 // The errors are fixed texts: those of net/http and encoding/json can quote
 // the answer, and the answer contains passwords from Env.
@@ -50,26 +70,65 @@ var (
 
 var dockerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// readContainers lists all Docker containers, stopped ones too.
-func readContainers(ctx context.Context) ([]model.Container, []string, error) {
-	return dockerReadAll(ctx, dockerSocket)
+// read lists all containers of both engines, stopped ones too.
+func (e containerEngines) read(ctx context.Context) ([]model.Container, []string, error) {
+	containers, warnings, err := dockerReadAll(ctx, engineDocker, e.docker)
+	if err != nil || !e.hasPodman() {
+		return containers, warnings, err
+	}
+	warnings = slices.DeleteFunc(warnings, func(w string) bool { return w == WarnDockerMissing })
+	more, problems, err := dockerReadAll(ctx, enginePodman, e.podman)
+	for _, container := range more {
+		// The package podman-docker makes docker.sock a link to the socket of Podman.
+		if !slices.ContainsFunc(containers, func(known model.Container) bool { return known.ID == container.ID }) {
+			containers = append(containers, container)
+		}
+	}
+	slices.SortFunc(containers, compareContainers)
+	return containers, append(warnings, problems...), err
 }
 
-func dockerReadAll(ctx context.Context, socket string) ([]model.Container, []string, error) {
+func (e containerEngines) hasPodman() bool {
+	_, socketErr := os.Lstat(e.podman)
+	_, programErr := os.Lstat(e.podmanProgram)
+	return socketErr == nil || programErr == nil
+}
+
+// hasRootless tells whether a user runs a Podman of his own. Without his folder
+// in /run none of his containers can run.
+func (e containerEngines) hasRootless() bool {
+	found := false
+	err := finishInTime(projectOpenTime, func() error { // he could mount a program there that blocks
+		users, err := os.ReadDir(e.userRuntime)
+		for _, user := range users {
+			if _, err := os.Lstat(path.Join(e.userRuntime, user.Name(), "libpod")); err == nil && user.Name() != "0" {
+				found = true
+			}
+		}
+		return err
+	})
+	return errors.Is(err, errServicesStuck) || err == nil && found
+}
+
+func compareContainers(a, b model.Container) int {
+	return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+}
+
+func dockerReadAll(ctx context.Context, engine, socket string) ([]model.Container, []string, error) {
 	containers, warnings := []model.Container{}, []string{}
 	client := dockerClient(socket)
 	defer client.CloseIdleConnections()
 
 	ids, err := dockerList(ctx, client)
 	if err != nil {
-		return containers, append(warnings, dockerListWarning(err)), ctx.Err()
+		return containers, append(warnings, dockerListWarning(engine, err)), ctx.Err()
 	}
 	for _, id := range ids {
 		if !dockerID.MatchString(id) {
-			warnings = append(warnings, "docker: skipped a container with an unexpected id")
+			warnings = append(warnings, engine+": skipped a container with an unexpected id")
 			continue
 		}
-		container, problems, err := dockerInspect(ctx, client, id)
+		container, problems, err := dockerInspect(ctx, client, engine, id)
 		if ctx.Err() != nil {
 			return containers, warnings, ctx.Err()
 		}
@@ -77,25 +136,26 @@ func dockerReadAll(ctx context.Context, socket string) ([]model.Container, []str
 			continue // removed since we asked for the list
 		}
 		if err != nil {
-			slog.Warn("cannot read container", "id", id[:12], "error", err)
-			warnings = append(warnings, "docker: could not read container "+id[:12])
+			slog.Warn("cannot read container", "engine", engine, "id", id[:12], "error", err)
+			warnings = append(warnings, engine+": could not read container "+id[:12])
 			continue
 		}
 		containers = append(containers, container)
 		warnings = append(warnings, problems...)
 	}
-	slices.SortFunc(containers, func(a, b model.Container) int {
-		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
-	})
+	slices.SortFunc(containers, compareContainers)
 	return containers, warnings, nil
 }
 
-func dockerListWarning(err error) string {
+func dockerListWarning(engine string, err error) string {
 	if errors.Is(err, errDockerMissing) || errors.Is(err, errDockerNotRunning) {
+		if engine == enginePodman {
+			return WarnPodmanNotRunning
+		}
 		return err.Error()
 	}
-	slog.Warn("cannot list containers", "error", err)
-	return "docker: could not read the container list"
+	slog.Warn("cannot list containers", "engine", engine, "error", err)
+	return engine + ": could not read the container list"
 }
 
 // dockerClient talks to the unix socket and to nothing else. Its transport has
@@ -162,6 +222,7 @@ func dockerGet(ctx context.Context, client *http.Client, path string, limit int6
 
 // dockerDetails has only the fields we need from GET /containers/{id}/json.
 // https://docs.docker.com/reference/api/engine/version/v1.52/
+// Podman gives the same: https://docs.podman.io/en/latest/_static/api.html#tag/containers-(compat)
 type dockerDetails struct {
 	Name  string
 	State struct {
@@ -213,13 +274,14 @@ func (v *dockerVersions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func dockerInspect(ctx context.Context, client *http.Client, id string) (model.Container, []string, error) {
+func dockerInspect(ctx context.Context, client *http.Client, engine, id string) (model.Container, []string, error) {
 	var details dockerDetails
 	if err := dockerGet(ctx, client, "/containers/"+id+"/json", dockerMaxContainer, &details); err != nil {
 		return model.Container{}, nil, err
 	}
 	container := model.Container{
 		ID:         id,
+		Podman:     engine == enginePodman,
 		Name:       model.CleanName(strings.TrimPrefix(details.Name, "/")),
 		Image:      model.CleanName(details.Config.Image),
 		State:      model.CleanName(details.State.Status),
@@ -239,12 +301,12 @@ func dockerInspect(ctx context.Context, client *http.Client, id string) (model.C
 		// This path will be opened later. A cleaned path is a different
 		// folder, so no path is better than a wrong one.
 		container.WorkingDir = ""
-		warnings = append(warnings, "docker: unusual working folder in container "+container.Name)
+		warnings = append(warnings, engine+": unusual working folder in container "+container.Name)
 	}
 	ports, complete := dockerPorts(details.NetworkSettings.Ports)
 	container.Ports = ports
 	if !complete {
-		warnings = append(warnings, "docker: could not read all ports of container "+container.Name)
+		warnings = append(warnings, engine+": could not read all ports of container "+container.Name)
 	}
 	return container, warnings, nil
 }

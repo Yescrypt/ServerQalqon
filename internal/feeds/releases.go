@@ -24,6 +24,9 @@ var (
 	npmName       = regexp.MustCompile(`^(@[A-Za-z0-9~_-][A-Za-z0-9~._-]*/)?[A-Za-z0-9~_-][A-Za-z0-9~._-]*$`)
 	packagistName = regexp.MustCompile(`^[a-z0-9]([_.-]*[a-z0-9]+)*/[a-z0-9]([_.-]*[a-z0-9]+)*$`)
 	pypiName      = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	goName        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9~._-]*(/[A-Za-z0-9_~][A-Za-z0-9~._-]*)*$`)
+	gemName       = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+	goMajorPath   = regexp.MustCompile(`(/v[0-9]+|^gopkg\.in/.*)$`)
 	plainVersion  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_~!-]{0,99}$`)
 )
 
@@ -74,15 +77,42 @@ func releaseAddress(p model.Package) string {
 		return "https://pypi.org/pypi/" + p.Name + "/" + url.PathEscape(p.Version) + "/json"
 	case p.Ecosystem == ecosystemPackagist && packagistName.MatchString(p.Name):
 		return "https://repo.packagist.org/p2/" + p.Name + ".json"
+	case p.Ecosystem == ecosystemRubyGems && gemName.MatchString(p.Name):
+		return "https://rubygems.org/api/v1/versions/" + p.Name + ".json"
+	case p.Ecosystem == ecosystemGo && goName.MatchString(p.Name) && !strings.Contains(p.Name, ".."):
+		return goInfoAddress(p.Name, p.Version)
 	}
 	return ""
+}
+
+// goInfoAddress adds "+incompatible", which the proxy wants for major 2 and
+// higher of a module without the major in its path, and OSV leaves out.
+func goInfoAddress(name, version string) string {
+	major, _, _ := strings.Cut(version, ".")
+	if major != "0" && major != "1" && !goMajorPath.MatchString(name) && !strings.Contains(version, "+") {
+		version += "+incompatible"
+	}
+	return "https://proxy.golang.org/" + goEscape(name) + "/@v/v" + goEscape(version) + ".info"
+}
+
+// goEscape is the case encoding of the module proxy: "B" is sent as "!b".
+func goEscape(text string) string {
+	var escaped strings.Builder
+	for _, r := range text {
+		if r >= 'A' && r <= 'Z' {
+			escaped.WriteByte('!')
+			r += 'a' - 'A'
+		}
+		escaped.WriteRune(r)
+	}
+	return escaped.String()
 }
 
 // askRelease returns an unknown date for every trouble but a cancelled ctx.
 func (f *Feeds) askRelease(ctx context.Context, address string, p model.Package) (ReleaseDate, error) {
 	var found ReleaseDate
 	limit := 0
-	if p.Ecosystem == ecosystemNPM {
+	if p.Ecosystem == ecosystemNPM || p.Ecosystem == ecosystemRubyGems { // both are read piece by piece
 		limit = maxStream
 	}
 	_, err := f.client.do(ctx, request{address: address, limit: limit, read: func(source io.Reader) (err error) {
@@ -91,6 +121,10 @@ func (f *Feeds) askRelease(ctx context.Context, address string, p model.Package)
 			found, err = parseNPMDate(source, p.Version)
 		case ecosystemPyPI:
 			found, err = parsePyPIDate(source)
+		case ecosystemRubyGems:
+			found, err = parseRubyGemsDate(source, p.Version)
+		case ecosystemGo:
+			found, err = parseGoDate(source, f.client.now())
 		default:
 			found, err = parsePackagistDate(source, p.Name, p.Version)
 		}
@@ -229,4 +263,58 @@ func parsePackagistDate(source io.Reader, name, version string) (ReleaseDate, er
 		}
 	}
 	return ReleaseDate{}, nil
+}
+
+// goYoung is the age below which the date of a Go version is believed.
+const goYoung = 3 * 24 * time.Hour
+
+// parseGoDate reads the .info of the module proxy. Its time is that of the
+// commit, which the author can set to the past but hardly gains from setting
+// to now. So only a young version is "known": it makes the owner wait, and an
+// old date is never used as a proof of age.
+func parseGoDate(source io.Reader, now time.Time) (ReleaseDate, error) {
+	var answer struct{ Time string }
+	if err := json.NewDecoder(source).Decode(&answer); err != nil {
+		return ReleaseDate{}, errContent
+	}
+	date := knownDate(answer.Time)
+	if now.Sub(date.At) >= goYoung {
+		return ReleaseDate{}, nil
+	}
+	return date, nil
+}
+
+// parseRubyGemsDate takes the last upload of the version: one for another
+// platform can be added later. "created_at" is set by rubygems.org itself,
+// "built_at" by the author. Yanked versions are not in the list at all.
+func parseRubyGemsDate(source io.Reader, version string) (ReleaseDate, error) {
+	decoder := json.NewDecoder(source)
+	if start, err := decoder.Token(); err != nil || start != json.Delim('[') {
+		return ReleaseDate{}, errContent
+	}
+	last, unknown := ReleaseDate{}, false
+	for decoder.More() {
+		var entry struct {
+			Number  string `json:"number"`
+			Created string `json:"created_at"`
+		}
+		if err := decoder.Decode(&entry); err != nil {
+			return ReleaseDate{}, errContent
+		}
+		if entry.Number != version {
+			continue
+		}
+		date := knownDate(entry.Created)
+		unknown = unknown || !date.Known // it could be the newest one
+		if date.At.After(last.At) {
+			last = date
+		}
+	}
+	if _, err := decoder.Token(); err != nil { // missing when cut off
+		return ReleaseDate{}, errContent
+	}
+	if unknown {
+		return ReleaseDate{}, nil
+	}
+	return last, nil
 }

@@ -60,6 +60,7 @@ type Server interface {
 	Logins(ctx context.Context) (model.Logins, []string, error)
 	PasswordsOff(ctx context.Context) bool
 	Traces() (all []checks.Trace, blind []string, err error)
+	Access(ctx context.Context) (all []checks.Trace, blind []string, err error)
 	Packaged(ctx context.Context, path string) bool
 	IPInfo(ctx context.Context, ip netip.Addr) (feeds.IPInfo, error)
 	Blocker(ctx context.Context, r blocker.Request) (blocker.Lists, error)
@@ -89,6 +90,7 @@ type Bot struct {
 	attackBusy         bool
 	tracesBusy         bool
 	tracesNext         time.Time
+	suspectsSeen       map[string]bool // in the last look
 	tracesFailed       int             // one after another
 	tracesSeen         map[string]bool // files that were new at the last look
 	passwordsOff       time.Time       // when sshd said the last time that it takes no passwords

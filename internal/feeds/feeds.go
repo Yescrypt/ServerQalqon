@@ -68,6 +68,11 @@ const (
 	ecosystemNPM       = "npm"
 	ecosystemPackagist = "Packagist"
 	ecosystemPyPI      = "PyPI"
+	ecosystemGo        = "Go"
+	ecosystemRubyGems  = "RubyGems"
+	ecosystemWPCore    = "WordPress:Core"
+	ecosystemWPPlugin  = "WordPress:Plugin"
+	ecosystemWPTheme   = "WordPress:Theme"
 )
 
 // SourceStatus tells how fresh the data of one source is.

@@ -105,6 +105,24 @@ func hideOwn(logins *model.Logins, own []net.Addr) {
 // Traces reads who can log in and what starts by itself.
 func (l *Local) Traces() ([]checks.Trace, []string, error) { return checks.ReadTraces() }
 
+// Access reads what lets somebody in again or makes him root, which only the
+// collector can see.
+func (l *Local) Access(ctx context.Context) (all []checks.Trace, blind []string, err error) {
+	access, warnings, err := collectclient.Access(ctx, l.Socket)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, item := range access.Items {
+		all = append(all, checks.Trace{Kind: item.Kind, Name: item.Name, Mark: item.Mark})
+	}
+	for warning, kind := range map[string]string{collector.WarnAccessKeys: checks.TraceKey, collector.WarnAccessSudoers: checks.TraceSudoers, collector.WarnAccessCrontabs: checks.TraceCrontab} {
+		if slices.Contains(warnings, warning) {
+			blind = append(blind, kind)
+		}
+	}
+	return all, blind, nil
+}
+
 // Packaged tells whether a file came with a package.
 func (l *Local) Packaged(ctx context.Context, path string) bool { return checks.Packaged(ctx, path) }
 

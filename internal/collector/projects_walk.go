@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -21,11 +22,19 @@ const (
 
 // projectSkipped are folders that are not entered. Virtual environments can
 // have any name and are recognized by their content.
-var projectSkipped = []string{".git", ".cache", ".npm", ".cargo", "lost+found", "node_modules"}
+var projectSkipped = []string{".git", ".cache", ".npm", ".cargo", ".bundle", "lost+found", "node_modules"}
 
 // projectVendors are files next to which "vendor" holds dependencies. Anywhere
 // else it is a folder like all others.
-var projectVendors = []string{"composer.json", "composer.lock", "package.json", "go.mod", "Gemfile"}
+var projectVendors = []string{"composer.json", "composer.lock", "package.json", "go.mod", "Gemfile", "Gemfile.lock"}
+
+// projectGoModule is a folder in the module cache of Go, such as "yaml.v3@v3.0.1".
+// The cache can be anywhere, and each module in it has a go.mod.
+var projectGoModule = regexp.MustCompile(`@v[0-9]+\.[0-9]+\.[0-9]+`)
+
+// projectWordPressFolders are read with the WordPress that they belong to. Its
+// plugins bring their own composer.json and package.json.
+var projectWordPressFolders = []string{"wp-admin", "wp-content", "wp-includes"}
 
 // projectEnvFolders are the parts of a Python environment. Somebody may have
 // made one in a folder that also holds projects.
@@ -241,7 +250,10 @@ func (w *projectWalk) outsideDependencies(turn *projectTurn, folder string) stri
 	before, _, _ := strings.Cut(folder+"/", "/node_modules/")
 	parts := strings.Split(strings.TrimSuffix(before, "/"), "/")
 	for i, part := range parts {
-		if part != "vendor" {
+		marks := projectVendors
+		if slices.Contains(projectWordPressFolders, part) {
+			marks = []string{"wp-includes/version.php"}
+		} else if part != "vendor" {
 			continue
 		}
 		holder := cmp.Or(strings.Join(parts[:i], "/"), "/")
@@ -250,7 +262,7 @@ func (w *projectWalk) outsideDependencies(turn *projectTurn, folder string) stri
 		if err != nil {
 			continue
 		}
-		holds := w.space.has(dir, holder, projectVendors...)
+		holds := w.space.has(dir, holder, marks...)
 		dir.Close()
 		if holds {
 			return holder
@@ -276,6 +288,12 @@ func (w *projectWalk) enter(turn *projectTurn, step *projectStep) {
 	}
 	if w.space.ownerHas(dir, folder, "pyvenv.cfg", "conda-meta/history") {
 		skip = append(skip, projectEnvFolders...)
+	}
+	if w.space.ownerHas(dir, folder, "wp-includes/version.php") {
+		skip = append(skip, projectWordPressFolders...)
+	}
+	if w.space.isGemHome(dir, folder) {
+		skip = append(skip, "gems", "bundler")
 	}
 	if step.depth >= projectMaxDepth {
 		dir.Close()
@@ -305,7 +323,7 @@ func (w *projectWalk) list(turn *projectTurn, limit int) {
 }
 
 func (w *projectWalk) look(turn *projectTurn, name string) {
-	if slices.Contains(projectSkipped, name) || slices.Contains(w.listing.skip, name) {
+	if slices.Contains(projectSkipped, name) || slices.Contains(w.listing.skip, name) || projectGoModule.MatchString(name) {
 		return
 	}
 	full := path.Join(w.listing.folder, name)

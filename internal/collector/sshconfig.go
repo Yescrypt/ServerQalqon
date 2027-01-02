@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/Yescrypt/serverqalqon/internal/model"
 )
@@ -28,6 +30,9 @@ const (
 	sshMaxConfigFiles = 200
 	sshMaxConfigSize  = 1 << 20
 	sshMaxDepth       = 16 // the same limit as in sshd
+
+	sshMaxMatchUsers = 20
+	sshMatchTime     = 30 * time.Second // for all users together
 )
 
 // These errors carry no detail on purpose: paths and lines come from the
@@ -38,10 +43,10 @@ var (
 
 // readSSHConfig asks sshd for the settings it really uses.
 func readSSHConfig(ctx context.Context) (model.SSHConfig, []string, error) {
-	return sshReadConfig(ctx, sshdProgram, sshdConfigFile, sshdPIDFile)
+	return sshReadConfig(ctx, sshdProgram, sshdConfigFile, sshdPIDFile, accountsFile)
 }
 
-func sshReadConfig(ctx context.Context, program, configFile, pidFile string) (model.SSHConfig, []string, error) {
+func sshReadConfig(ctx context.Context, program, configFile, pidFile, passwdFile string) (model.SSHConfig, []string, error) {
 	warnings := []string{}
 	if _, err := os.Stat(program); errors.Is(err, fs.ErrNotExist) {
 		return model.SSHConfig{Ports: []int{}}, warnings, nil
@@ -67,11 +72,67 @@ func sshReadConfig(ctx context.Context, program, configFile, pidFile string) (mo
 		config.HasMatch = true
 		warnings = append(warnings, "ssh: could not check all config files for Match blocks")
 	}
+	if config.Known && config.HasMatch {
+		var complete bool
+		if config.MatchUsers, complete = sshMatchUsers(ctx, program, passwdFile, config); !complete {
+			warnings = append(warnings, WarnSSHMatchUsers)
+		}
+	}
 	config.ReloadPending = sshReloadPending(configFile, pidFile)
 	if config.ReloadPending {
 		warnings = append(warnings, "ssh: settings changed after sshd was started, it may still use the old ones")
 	}
 	return config, warnings, ctx.Err()
+}
+
+// WarnSSHMatchUsers: MatchUsers may not have everybody.
+const WarnSSHMatchUsers = "ssh: could not check the Match blocks for every user"
+
+// sshMatchUsers asks sshd for the settings of root and of everybody with a
+// login shell, and returns those that differ from the general ones.
+func sshMatchUsers(ctx context.Context, program, passwdFile string, general model.SSHConfig) (differ []model.SSHMatchUser, complete bool) {
+	ctx, cancel := context.WithTimeout(ctx, sshMatchTime)
+	defer cancel()
+	content, err := sshReadFile(passwdFile)
+	if err != nil {
+		return nil, false
+	}
+	names, complete := sshLoginNames(content)
+	for _, name := range names {
+		// An address and a name that are kept for examples: nobody comes from there.
+		output, err := sshRunTest(ctx, program, "-C", "user="+name+",host=visitor.invalid,addr=192.0.2.1")
+		config, _ := sshParseOutput(output)
+		if err != nil || !config.Known {
+			complete = false
+			continue
+		}
+		if user := sshMatchUser(name, config); user != sshMatchUser(name, general) {
+			differ = append(differ, user)
+		}
+	}
+	return differ, complete
+}
+
+func sshMatchUser(name string, c model.SSHConfig) model.SSHMatchUser {
+	return model.SSHMatchUser{User: model.CleanName(name), PasswordAuthentication: c.PasswordAuthentication,
+		KbdInteractiveAuthentication: c.KbdInteractiveAuthentication, PermitRootLogin: c.PermitRootLogin, PermitEmptyPasswords: c.PermitEmptyPasswords}
+}
+
+// sshLoginNames returns root first, so that the limit never leaves it out.
+func sshLoginNames(passwd string) (names []string, complete bool) {
+	names, complete = []string{"root"}, true
+	for _, account := range parseAccounts(passwd) {
+		switch {
+		case slices.Contains(names, account.name) || !account.hasLoginShell():
+		case strings.ContainsFunc(account.name, func(r rune) bool { return r == ',' || r == '=' || unicode.IsSpace(r) || !unicode.IsPrint(r) }):
+			complete = false // it would change the question to sshd
+		case len(names) == sshMaxMatchUsers:
+			return names, false
+		default:
+			names = append(names, account.name)
+		}
+	}
+	return names, complete
 }
 
 // sshReloadPending tells that the config is newer than the running sshd.
@@ -100,9 +161,9 @@ func sshReloadPending(configFile, pidFile string) bool {
 	return false
 }
 
-// sshRunTest runs "sshd -T". Its error text is dropped, because it can quote
+// sshRunTest runs "sshd -T" with more arguments. Its error text is dropped, because it can quote
 // the configuration.
-func sshRunTest(ctx context.Context, program string) ([]byte, error) {
+func sshRunTest(ctx context.Context, program string, more ...string) ([]byte, error) {
 	if err := sshHideDescriptors(); err != nil {
 		return nil, err
 	}
@@ -110,7 +171,7 @@ func sshRunTest(ctx context.Context, program string) ([]byte, error) {
 	defer cancel()
 
 	output := &limitedOutput{most: sshdMaxOutput}
-	command := exec.CommandContext(ctx, program, "-T")
+	command := exec.CommandContext(ctx, program, append([]string{"-T"}, more...)...)
 	command.Env = []string{"LC_ALL=C"}
 	command.Dir = "/"
 	command.Stdout = output // stdin and stderr stay nil: /dev/null

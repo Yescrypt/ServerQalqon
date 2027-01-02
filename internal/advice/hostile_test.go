@@ -215,7 +215,7 @@ func newSandbox(t *testing.T) sandbox {
 		}
 	}
 	record := "#!/bin/sh\n{ printf %s \"${0##*/}\"; printf '|%s' \"$@\"; echo \" in $PWD\"; } >> " + quote(s.log) + "\n"
-	for _, name := range []string{"npm", "pnpm", "yarn", "composer", "poetry", "uv"} {
+	for _, name := range []string{"npm", "pnpm", "yarn", "composer", "poetry", "uv", "go", "bundle"} {
 		s.write(t, filepath.Join(s.bin, name), record)
 	}
 	s.write(t, filepath.Join(s.project, "venv", "bin", "python"), record)
@@ -255,12 +255,15 @@ func TestRunInShells(t *testing.T) {
 	pip := []string{"python|-m|pip|install|--|pack.age_x==1.2.3"}
 	poetry := []string{"poetry|update|--|pack.age_x"}
 	uv := []string{"uv|lock|--upgrade-package|pack.age_x==1.2.3", "uv|sync|--inexact"}
+	goGet := []string{"go|get|pack.age/x_y@v1.2.3", "go|mod|tidy"}
+	bundle := []string{"bundle|update|--conservative|pack.age_x"}
 	want := map[string][2][]string{ // direct, indirect
 		"npm":      {{"npm|install|--|pack.age_x@1.2.3"}, {"npm|pkg|set|--|overrides[pack.age_x]=1.2.3", "npm|install"}},
 		"pnpm":     {{"pnpm|update|pack.age_x@1.2.3"}, {"npm|pkg|set|--|pnpm.overrides[pack.age_x]=1.2.3", "pnpm|install"}},
 		"yarn":     {{"yarn|upgrade|pack.age_x@1.2.3"}, {"npm|pkg|set|--|resolutions[pack.age_x]=1.2.3", "yarn|install"}},
 		"composer": {{"composer|require|--no-update|--|vendor/pack.age_x:^1.2.3", composer}, {composer}},
 		"pip":      {pip, pip}, "poetry": {poetry, poetry}, "uv": {uv, uv},
+		"go": {goGet, goGet}, "bundler": {bundle, bundle},
 	}
 	for _, shell := range shells(t) {
 		s := newSandbox(t)

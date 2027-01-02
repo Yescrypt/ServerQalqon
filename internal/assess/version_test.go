@@ -81,7 +81,7 @@ func TestNotComparable(t *testing.T) {
 		"npm":       {"", "v", "1.2.3.4", "1.x", "latest", "1.0.0-", "1.0.0-a..b", "^1.0", "1.0\n2", long},
 		"PyPI":      {"", "1.0.x", "1.0+", "1.0-foo", ">=1", "1..0", "!1", long},
 		"Packagist": {"", "dev-main", "dev-master", "1.x-dev", "2.0.x-dev", "1.2.3.4.5", "^1.0", "1.0-foo", long},
-		"Go":        {"1.0.0"},
+		"crates.io": {"1.0.0"},
 	}
 	for ecosystem, texts := range tests {
 		for _, text := range texts {

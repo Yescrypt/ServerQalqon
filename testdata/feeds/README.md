@@ -24,3 +24,8 @@ Real answers, fetched on 2026-12-31, made smaller by hand:
 - `shodan-*.json`: answers of internetdb.shodan.io on 2027-01-02 about addresses that were guessing SSH
   passwords, and about a Tor exit. The address and the names are replaced, only 3 vulnerabilities are
   kept. `shodan-unknown.json` comes with the status 404.
+- `goproxy-toml-info.json`, `rubygems-rack.json`, `osv-querybatch-go-ruby.json`: answers on 2027-01-02.
+- `wordpress-*.json`, `osv-query-wordpress-mystickyelements.json`: answers of api.wordpress.org
+  and OSV on 2027-01-02. `missing` is a premium plugin (gravityforms), `closed` is display-widgets,
+  both came with status 404. Authors, contributors, reviews and descriptive
+  sections are removed (also the authors in `rubygems-rack.json`).

@@ -29,23 +29,11 @@ func readFile(dir *os.Root, name string) ([]byte, time.Time, error) {
 }
 
 func readFileUpTo(dir *os.Root, name string, limit int64) ([]byte, time.Time, error) {
-	if info, err := dir.Stat(name); err != nil {
-		return nil, time.Time{}, err
-	} else if !info.Mode().IsRegular() {
-		return nil, time.Time{}, errNotRegular
-	}
-	file, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	file, info, err := openRegular(dir, name)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, time.Time{}, errNotRegular
-	}
 	if info.Size() > limit {
 		return nil, time.Time{}, errTooLarge
 	}
@@ -57,6 +45,38 @@ func readFileUpTo(dir *os.Root, name string, limit int64) ([]byte, time.Time, er
 		return nil, time.Time{}, errTooLarge
 	}
 	return content, info.ModTime(), nil
+}
+
+// openRegular opens a file inside dir with all the checks that readFile describes.
+func openRegular(dir *os.Root, name string) (*os.File, os.FileInfo, error) {
+	if info, err := dir.Stat(name); err != nil {
+		return nil, nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, nil, errNotRegular
+	}
+	file, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = errNotRegular
+	}
+	if err != nil {
+		file.Close()
+		return nil, nil, err
+	}
+	return file, info, nil
+}
+
+// readHead returns at most the first size bytes of a file, however long it is.
+func readHead(dir *os.Root, name string, size int64) ([]byte, error) {
+	file, _, err := openRegular(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, size))
 }
 
 // listFolder returns the sorted names in a folder inside dir. When there are

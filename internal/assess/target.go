@@ -37,6 +37,7 @@ type plan struct {
 	cwes      []string // of the vulnerabilities that gave the severity
 	summary   string
 
+	offered []string                 // newer versions in the WordPress directory
 	known   []feeds.Vulnerability    // vulns, and those of the versions that were tried
 	parsed  map[string][]parsedRange // of known, by ID
 	refused []string                 // versions that must not be recommended
@@ -101,8 +102,17 @@ var plainVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_~!-]{0,99}$`)
 // candidates returns the possible versions, best first: the same major from
 // low to high, then the higher ones.
 func (p *plan) candidates(current version) []candidate {
-	found := []candidate{}
-	for _, v := range p.known {
+	found, known := []candidate{}, p.known
+	// What the directory offers is all that the admin page can install.
+	for _, text := range p.offered {
+		if v, ok := parseVersion(p.installed.Ecosystem, text); ok && !slices.Contains(p.refused, text) {
+			found = append(found, candidate{text, v})
+		}
+	}
+	if len(p.offered) > 0 {
+		known = nil
+	}
+	for _, v := range known {
 		for _, r := range p.ranges(v) {
 			if !r.hasFixed || r.fixed.compare(current) <= 0 || slices.Contains(p.refused, r.fixedText) {
 				continue
@@ -141,6 +151,9 @@ func (p *plan) choose() {
 	}
 	candidates := p.candidates(current)
 	fewest := len(p.known)
+	if fewest == 0 && len(candidates) > 0 { // only outdated
+		p.chosen = candidates[0].text
+	}
 	for _, c := range candidates {
 		if left := p.countOpen(c.version); left < fewest {
 			fewest, p.chosen = left, c.text
@@ -229,7 +242,7 @@ func (a *assessor) askTargets(ctx context.Context, plans []*plan) (bool, error) 
 	if len(ask) == 0 {
 		return true, nil
 	}
-	results, answered, err := a.data.Packages(ctx, ask)
+	results, answered, err := a.packages(ctx, ask)
 	if err != nil {
 		return false, err
 	}

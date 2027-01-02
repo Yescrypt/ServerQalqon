@@ -58,7 +58,7 @@ func Recheck(ctx context.Context, in Input, f model.Finding) (*Checked, error) {
 // for every visitor, so it is left out.
 func mayRunOldCode(server assess.Server, f model.Finding) bool {
 	return slices.ContainsFunc(server.Projects, func(p model.Project) bool {
-		return p.ID == f.ProjectID && p.Stack != "php" && (p.Running == "unknown" || p.Running == "yes" && p.StartedAt.IsZero())
+		return p.ID == f.ProjectID && p.Stack != "php" && p.Stack != "wordpress" && (p.Running == "unknown" || p.Running == "yes" && p.StartedAt.IsZero())
 	})
 }
 

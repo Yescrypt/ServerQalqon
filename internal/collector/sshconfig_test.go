@@ -36,7 +36,7 @@ func sshTestRead(t *testing.T, script string) (model.SSHConfig, []string) {
 	program, configFile := filepath.Join(folder, "sshd"), filepath.Join(folder, "sshd_config")
 	sshTestWrite(t, program, "#!/bin/sh\n"+script)
 	sshTestWrite(t, configFile, "")
-	config, warnings, err := sshReadConfig(t.Context(), program, configFile, "/none")
+	config, warnings, err := sshReadConfig(t.Context(), program, configFile, "/none", "/none")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ printf '%%s' '%s'`, fd, sshTestOutput)
 }
 
 func TestSSHNotInstalled(t *testing.T) {
-	config, warnings, err := sshReadConfig(t.Context(), filepath.Join(t.TempDir(), "none"), "/none", "/none")
+	config, warnings, err := sshReadConfig(t.Context(), filepath.Join(t.TempDir(), "none"), "/none", "/none", "/none")
 	if err != nil || config.Installed || config.Known || len(warnings) != 0 || config.Ports == nil {
 		t.Errorf("got %+v, %q, %v", config, warnings, err)
 	}
@@ -120,7 +120,7 @@ func TestSSHHonoursContext(t *testing.T) {
 	sshTestWrite(t, program, "#!/bin/sh\nexec sleep 5\n")
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
-	config, _, err := sshReadConfig(ctx, program, filepath.Join(folder, "none"), "/none")
+	config, _, err := sshReadConfig(ctx, program, filepath.Join(folder, "none"), "/none", filepath.Join(folder, "passwd"))
 	if err == nil || config.Known {
 		t.Errorf("got %+v, %v", config, err)
 	}
@@ -202,7 +202,8 @@ func TestSSHUnsureMatchIsReported(t *testing.T) {
 	folder := t.TempDir()
 	program := filepath.Join(folder, "sshd")
 	sshTestWrite(t, program, "#!/bin/sh\nprintf '%s' '"+sshTestOutput+"'\n")
-	config, warnings, err := sshReadConfig(t.Context(), program, filepath.Join(folder, "none"), "/none")
+	sshTestWrite(t, filepath.Join(folder, "passwd"), "")
+	config, warnings, err := sshReadConfig(t.Context(), program, filepath.Join(folder, "none"), "/none", filepath.Join(folder, "passwd"))
 	if err != nil || !config.Known || !config.HasMatch || len(warnings) != 1 {
 		t.Errorf("got %+v, %q, %v", config, warnings, err)
 	}
@@ -244,4 +245,53 @@ func TestSSHReloadPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("new file in the .d folder", true)
+}
+
+// sshTestMatch has a Match block for ann. The script answers like sshd, and
+// notes every question.
+func sshTestMatch(t *testing.T, passwd, script string) (model.SSHConfig, []string, string) {
+	t.Helper()
+	folder := t.TempDir()
+	file := func(name string) string { return filepath.Join(folder, name) }
+	sshTestWrite(t, file("out"), sshTestOutput)
+	sshTestWrite(t, file("ann"), strings.Replace(sshTestOutput, "passwordauthentication no", "passwordauthentication yes", 1))
+	sshTestWrite(t, file("sshd_config"), "Match User ann\n")
+	sshTestWrite(t, file("passwd"), passwd)
+	sshTestWrite(t, file("sshd"), "#!/bin/sh\necho \"$*\" >> "+file("asked")+"\n"+script+"\ncase \"$*\" in *user=ann,*) cat "+file("ann")+";; *) cat "+file("out")+";; esac\n")
+	config, warnings, err := sshReadConfig(t.Context(), file("sshd"), file("sshd_config"), "/none", file("passwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, _ := os.ReadFile(file("asked"))
+	return config, warnings, string(asked)
+}
+
+func TestSSHMatchUsers(t *testing.T) {
+	const passwd = "root:x:0:0::/root:/bin/bash\nbin:x:2:2::/bin:/usr/sbin/nologin\nann:x:1000:1000::/home/ann:/bin/bash\nbob:x:1001:1001::/home/bob:\n"
+	config, warnings, asked := sshTestMatch(t, passwd, "")
+	want := []model.SSHMatchUser{{User: "ann", PasswordAuthentication: "yes", KbdInteractiveAuthentication: "no", PermitRootLogin: "without-password", PermitEmptyPasswords: "no"}}
+	if !reflect.DeepEqual(config.MatchUsers, want) || config.PasswordAuthentication != "no" || len(warnings) != 0 {
+		t.Errorf("%+v %q", config, warnings)
+	}
+	const end = ",host=visitor.invalid,addr=192.0.2.1\n"
+	if asked != "-T\n-T -C user=root"+end+"-T -C user=ann"+end+"-T -C user=bob"+end {
+		t.Errorf("asked %q", asked)
+	}
+
+	hostile := "x,user=root:x:5:5::/:/bin/sh\na b:x:6:6::/:/bin/sh\nc=d:x:7:7::/:/bin/sh\ne\x01:x:8:8::/:/bin/sh\n"
+	config, warnings, asked = sshTestMatch(t, hostile+passwd, "")
+	if len(config.MatchUsers) != 1 || !reflect.DeepEqual(warnings, []string{WarnSSHMatchUsers}) || strings.Count(asked, "\n") != 4 {
+		t.Errorf("hostile names: %+v %q %q", config.MatchUsers, warnings, asked)
+	}
+	config, warnings, _ = sshTestMatch(t, passwd, `case "$*" in *user=root*) echo SECRET >&2; exit 1;; esac`)
+	if !config.Known || len(config.MatchUsers) != 1 || !reflect.DeepEqual(warnings, []string{WarnSSHMatchUsers}) {
+		t.Errorf("one fails: %+v %q", config, warnings)
+	}
+	many := ""
+	for i := range sshMaxMatchUsers + 5 {
+		many += fmt.Sprintf("u%d:x:%d:1::/:/bin/sh\n", i, 2000+i)
+	}
+	if _, warnings, asked = sshTestMatch(t, many, ""); strings.Count(asked, "\n") != sshMaxMatchUsers+1 || !strings.Contains(asked, "user=root,") || len(warnings) != 1 {
+		t.Errorf("many: %q %q", warnings, asked)
+	}
 }

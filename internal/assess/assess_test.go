@@ -32,6 +32,7 @@ type fakeData struct {
 	epss    map[string]float64
 	epssAt  time.Time                    // zero: the source never answered
 	dates   map[string]feeds.ReleaseDate // unknown versions are old
+	offers  map[string]feeds.Offer       // of WordPress, by name
 	offline bool
 	age     time.Duration // of the saved answers
 	longest time.Duration // that a project may use
@@ -88,6 +89,10 @@ func (d *fakeData) EPSS(_ context.Context, cves []string) (map[string]feeds.Prob
 		found[cve] = feeds.Probability{Known: known, Value: value, CheckedAt: d.epssAt}
 	}
 	return found, nil
+}
+
+func (d *fakeData) Offered(_ context.Context, p model.Package) (feeds.Offer, error) {
+	return d.offers[p.Name], nil
 }
 
 func (d *fakeData) ReleaseDate(_ context.Context, p model.Package) (feeds.ReleaseDate, error) {

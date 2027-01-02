@@ -171,8 +171,9 @@ func projectGone(err error) bool {
 
 // projectDockerDetails are the warnings about a container that is in the list.
 // All others mean that containers may be missing there.
-var projectDockerDetails = []string{"docker: unusual working folder in container ", "docker: could not read all ports of container "}
+var projectDockerDetails = []string{"unusual working folder in container ", "could not read all ports of container "}
 
 func projectListIncomplete(warning string) bool {
+	_, warning, _ = strings.Cut(warning, ": ") // the name of the engine
 	return !slices.ContainsFunc(projectDockerDetails, func(detail string) bool { return strings.HasPrefix(warning, detail) })
 }

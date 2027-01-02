@@ -2,7 +2,7 @@ package assess
 
 // Versions are never compared as text ("10.0" would sort before "9.0"), and
 // every ecosystem orders its suffixes differently, so each has its own parser.
-// All three fill the same struct, which one compare function can order.
+// All of them fill the same struct, which one compare function can order.
 
 import (
 	"cmp"
@@ -32,7 +32,7 @@ type part struct {
 	text string
 }
 
-// parseVersion reads a version of "npm", "Packagist" or "PyPI".
+// parseVersion reads a version of "npm", "Packagist", "PyPI", "Go", "RubyGems" or "WordPress:...".
 // false means it cannot be compared; the caller must not guess.
 func parseVersion(ecosystem, text string) (version, bool) {
 	if len(text) > maxVersionLength {
@@ -40,8 +40,12 @@ func parseVersion(ecosystem, text string) (version, bool) {
 	}
 	text = strings.TrimSpace(text)
 	switch ecosystem {
-	case "npm":
+	case "npm", "Go": // Go modules use SemVer 2.0 as well
 		return parseNPM(text)
+	case "RubyGems":
+		return parseGem(text)
+	case "WordPress:Core", "WordPress:Plugin", "WordPress:Theme":
+		return parsePHP(text)
 	case "Packagist":
 		return parseComposer(text)
 	case "PyPI":
@@ -328,4 +332,91 @@ func parseLocal(text string) []part {
 		}
 	}
 	return parts
+}
+
+// ---- RubyGems: the rules of Gem::Version ----
+
+var gemPattern = regexp.MustCompile(`^[0-9]+(\.[0-9a-zA-Z]+)*(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+
+var (
+	gemSegments      = regexp.MustCompile(`[0-9]+|[a-zA-Z]+`)
+	gemTrailingZeros = regexp.MustCompile(`([a-zA-Z.])[.0]+$`)
+)
+
+// In Gem::Version a word sorts before the end of a version, a number after it.
+const (
+	gemWord = iota + 1
+	gemEnd
+	gemNumber
+)
+
+// parseGem puts the numbers before the first letter into release, where
+// missing ones are zero, and all that follows into suffix.
+func parseGem(text string) (version, bool) {
+	if !gemPattern.MatchString(text) {
+		return version{}, false
+	}
+	text = strings.ReplaceAll(text, "-", ".pre.")
+	text = gemTrailingZeros.ReplaceAllString(text, "$1")
+	v := version{}
+	for _, segment := range gemSegments.FindAllString(text, -1) {
+		switch {
+		case !isNumber(segment):
+			v.pre = true
+			v.suffix = append(v.suffix, part{rank: gemWord, text: segment})
+		case v.pre:
+			v.suffix = append(v.suffix, part{rank: gemNumber, num: trimZeros(segment)})
+		default:
+			v.release = append(v.release, trimZeros(segment))
+		}
+	}
+	v.suffix = append(v.suffix, part{rank: gemEnd})
+	return v, true
+}
+
+// ---- WordPress: PHP's version_compare ----
+
+var (
+	phpPattern  = regexp.MustCompile(`^v?[0-9][0-9A-Za-z.+_-]*$`)
+	phpSegments = regexp.MustCompile(`[0-9]+|[a-zA-Z]+`)
+)
+
+// The order of version_compare. A number counts as "#" when compared with a
+// word, and so does the end of a version.
+const (
+	phpOther = iota + 1
+	phpDev
+	phpAlpha
+	phpBeta
+	phpRC
+	phpEnd
+	phpNumber
+	phpPL
+)
+
+var phpWords = map[string]int{"dev": phpDev, "alpha": phpAlpha, "a": phpAlpha, "beta": phpBeta, "b": phpBeta,
+	"rc": phpRC, "pl": phpPL, "p": phpPL}
+
+// parsePHP differs from PHP in one thing: "6.0" equals "6.0.0", where PHP calls
+// the first one older and would see a range from "6.0.0" as not reaching it.
+func parsePHP(text string) (version, bool) {
+	if !phpPattern.MatchString(text) {
+		return version{}, false
+	}
+	v, words := version{}, false
+	for _, segment := range phpSegments.FindAllString(strings.ToLower(strings.TrimPrefix(text, "v")), -1) {
+		switch {
+		case !isNumber(segment):
+			words = true
+			rank := cmp.Or(phpWords[segment], phpOther)
+			v.pre = v.pre || rank > phpOther && rank < phpEnd
+			v.suffix = append(v.suffix, part{rank: rank})
+		case words:
+			v.suffix = append(v.suffix, part{rank: phpNumber, num: trimZeros(segment)})
+		default:
+			v.release = append(v.release, trimZeros(segment))
+		}
+	}
+	v.suffix = append(v.suffix, part{rank: phpEnd})
+	return v, true
 }

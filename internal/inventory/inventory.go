@@ -15,7 +15,7 @@ import (
 
 // Found is what one technology of a project folder uses.
 type Found struct {
-	Stack      string // "node", "php", "python"
+	Stack      string // "node", "php", "python", "go", "ruby", "wordpress"
 	Manager    string // see model.Project
 	Source     string // model.SourceInstalled, SourceLock or SourceNone
 	Packages   []model.Package
@@ -38,7 +38,8 @@ type reader func(ctx context.Context, dir *os.Root) *Found
 // Read returns one entry for every technology found in the folder itself.
 // Folders below it are not searched for other projects.
 func Read(ctx context.Context, dir *os.Root) []Found {
-	all := readAll(ctx, dir, map[string]reader{"node": readNode, "php": readPHP, "python": readPython})
+	all := readAll(ctx, dir, map[string]reader{"node": readNode, "php": readPHP, "python": readPython, "go": readGo, "ruby": readRuby,
+		"wordpress": readWordPress})
 	for i := range all {
 		all[i].Manager = managerOf(dir, all[i].Stack)
 	}
@@ -47,7 +48,10 @@ func Read(ctx context.Context, dir *os.Root) []Found {
 
 func readAll(ctx context.Context, dir *os.Root, readers map[string]reader) []Found {
 	all := []Found{}
-	for _, stack := range []string{"node", "php", "python"} {
+	for _, stack := range []string{"node", "php", "python", "go", "ruby", "wordpress"} {
+		if readers[stack] == nil {
+			continue
+		}
 		if found := readSafely(ctx, dir, stack, readers[stack]); found != nil {
 			all = append(all, *found)
 		}
@@ -62,6 +66,8 @@ func managerOf(dir *os.Root, stack string) string {
 		"node":   {{"package-lock.json", "npm"}, {"npm-shrinkwrap.json", "npm"}, {"yarn.lock", "yarn"}, {"pnpm-lock.yaml", "pnpm"}},
 		"php":    {{"composer.json", "composer"}, {"composer.lock", "composer"}},
 		"python": {{"poetry.lock", "poetry"}, {"uv.lock", "uv"}, {"Pipfile.lock", "pipenv"}},
+		"go":     {{"go.mod", "go"}},
+		"ruby":   {{"Gemfile", "bundler"}}, // without it bundle does not work
 	}
 	manager := ""
 	for _, known := range files[stack] {

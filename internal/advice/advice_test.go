@@ -27,6 +27,9 @@ func nameFor(manager string) string {
 	if manager == "composer" {
 		return "vendor/pack.age_x"
 	}
+	if manager == "go" { // a module path starts with a domain
+		return "pack.age/x_y"
+	}
 	return "pack.age_x"
 }
 
@@ -126,6 +129,8 @@ func TestLines(t *testing.T) {
 		{"pip", "django", false, []string{as + "cp requirements.txt requirements.txt.old", as + `venv/bin/python -m pip install -- 'django==1.2.3'`}, "commands.pip"},
 		{"poetry", "django", false, []string{as + "cp poetry.lock poetry.lock.old", as + `poetry update -- 'django'`}, "commands.poetry_range"},
 		{"uv", "django", true, []string{as + "cp uv.lock uv.lock.old", as + `uv lock --upgrade-package 'django==1.2.3'`, as + `uv sync --inexact`}, "commands.uv_range"},
+		{"go", "github.com/Acme/lib/v2", true, []string{as + "cp go.mod go.mod.old", as + "cp go.sum go.sum.old", as + `go get 'github.com/Acme/lib/v2@v1.2.3'`, as + `go mod tidy`}, "commands.go_rebuild"},
+		{"bundler", "rails", false, []string{as + "cp Gemfile Gemfile.old", as + "cp Gemfile.lock Gemfile.lock.old", as + `bundle update --conservative 'rails'`}, "commands.bundle_range"},
 	}
 	for _, test := range tests {
 		f := finding(test.manager, test.name)
@@ -183,6 +188,14 @@ func TestNotesBesideCommand(t *testing.T) {
 	}
 	f.Manager, f.Fixes[0].WaitUntil = "uv", time.Now()
 	if got := For(f); len(got.Lines) == 0 || !slices.Equal(got.Notes, []string{"commands.wait", "commands.uv_range", "commands.owner", "commands.restart"}) {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestWordPressHasNoCommands(t *testing.T) {
+	f := finding("", "akismet")
+	f.Stack = "wordpress"
+	if got := For(f); len(got.Lines) != 0 || !slices.Equal(got.Notes, []string{"commands.wp_admin"}) {
 		t.Errorf("%+v", got)
 	}
 }

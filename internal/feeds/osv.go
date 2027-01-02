@@ -179,6 +179,11 @@ func (f *Feeds) osvFind(ctx context.Context, packages []model.Package) (results 
 			continue
 		}
 		q := &osvQuery{ecosystem: p.Ecosystem, name: p.Name, version: p.Version}
+		// With a version OSV answers an empty list for WordPress, also for a
+		// vulnerable one. So all are asked for, and the caller compares.
+		if isWordPress(p.Ecosystem) {
+			q.version = ""
+		}
 		if known := unique[q.key()]; known != nil {
 			q = known
 		} else {
@@ -232,11 +237,16 @@ func osvJoinAll(queries []*osvQuery, details map[string]*osvDetail) {
 	}
 }
 
+func isWordPress(ecosystem string) bool {
+	return ecosystem == ecosystemWPCore || ecosystem == ecosystemWPPlugin || ecosystem == ecosystemWPTheme
+}
+
 // osvSkip tells why a package must not go into a request. One bad ecosystem or
 // empty name makes OSV refuse the whole batch, and for versions that cannot be
 // compared it answers with a wrong list.
 func (f *Feeds) osvSkip(p model.Package) string {
 	known := p.Ecosystem == ecosystemNPM || p.Ecosystem == ecosystemPackagist || p.Ecosystem == ecosystemPyPI ||
+		p.Ecosystem == ecosystemGo || p.Ecosystem == ecosystemRubyGems || isWordPress(p.Ecosystem) ||
 		strings.HasPrefix(p.Ecosystem, "Ubuntu:") || strings.HasPrefix(p.Ecosystem, "Debian:")
 	switch {
 	case f.isPrivate(p):
@@ -256,7 +266,7 @@ type osvPackage struct {
 
 type osvQuestion struct {
 	Package   osvPackage `json:"package"`
-	Version   string     `json:"version"`
+	Version   string     `json:"version,omitempty"`
 	PageToken string     `json:"page_token,omitempty"`
 }
 
@@ -713,7 +723,11 @@ func (r *osvRecord) affected(packages []osvPackage) []Affected {
 				continue
 			}
 			for _, one := range a.Ranges {
-				if one.Type != "GIT" { // commits, not versions
+				switch {
+				case one.Type == "GIT": // commits, not versions
+				case isWordPress(p.Ecosystem) && one.Type != "ECOSYSTEM":
+					entry.Ranges = append(entry.Ranges, Range{}) // not understood
+				default:
 					entry.Ranges = append(entry.Ranges, osvRanges(one.Events)...)
 				}
 			}

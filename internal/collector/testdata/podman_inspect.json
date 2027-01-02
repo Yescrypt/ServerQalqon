@@ -1,0 +1,14 @@
+{
+  "Id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "Created": "2026-12-01T10:00:00.123456789Z",
+  "State": {"Status": "running", "Running": true, "Paused": false, "Pid": 4242, "ExitCode": 0,
+    "StartedAt": "2026-12-01T10:00:01.123456789Z", "FinishedAt": "0001-01-01T00:00:00Z"},
+  "Image": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "Name": "/api",
+  "Platform": "linux",
+  "HostConfig": {"Binds": [], "Privileged": false},
+  "Mounts": [],
+  "Config": {"Image": "docker.io/library/node:22", "WorkingDir": "/app",
+    "Env": ["container=podman", "NODE_VERSION=22.1.0", "DB_PASSWORD=x"]},
+  "NetworkSettings": {"Ports": {"3000/tcp": [{"HostIp": "0.0.0.0", "HostPort": "8080"}], "9000/tcp": null}}
+}

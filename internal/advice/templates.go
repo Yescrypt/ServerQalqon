@@ -1,6 +1,9 @@
 package advice
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
 
 // template is how one package manager updates one package.
 type template struct {
@@ -12,6 +15,22 @@ type template struct {
 }
 
 var templates = map[string]template{
+	"go": {
+		name: goName, files: []string{"go.mod", "go.sum"},
+		// The same for an indirect module. OSV writes versions without "v".
+		direct: func(name, version string) []string {
+			return []string{"go get " + quote(name+"@v"+strings.TrimPrefix(version, "v")), "go mod tidy"}
+		},
+		note: "commands.go_rebuild",
+	},
+	"bundler": {
+		name: gemName, files: []string{"Gemfile", "Gemfile.lock"},
+		// It has no way to name a version, the range in the Gemfile decides.
+		direct: func(name, _ string) []string {
+			return []string{"bundle update --conservative " + quote(name)}
+		},
+		note: "commands.bundle_range",
+	},
 	"npm": {
 		// Not the lock file: it can also be npm-shrinkwrap.json.
 		name: npmName, files: []string{"package.json"},

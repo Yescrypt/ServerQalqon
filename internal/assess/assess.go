@@ -35,6 +35,7 @@ type Databases interface {
 	KEV(ctx context.Context) (feeds.KEV, error)
 	EPSS(ctx context.Context, cves []string) (map[string]feeds.Probability, error)
 	ReleaseDate(ctx context.Context, p model.Package) (feeds.ReleaseDate, error)
+	Offered(ctx context.Context, p model.Package) (feeds.Offer, error)
 }
 
 // Server is what the collector found.
@@ -165,7 +166,7 @@ func (a *assessor) projects(ctx context.Context) (complete bool, err error) {
 
 // StackNames are the same in every language. One folder can have two of them, and
 // without the name a Laravel with a package.json would look not checked at all.
-var StackNames = map[string]string{"node": "Node.js", "php": "PHP", "python": "Python"}
+var StackNames = map[string]string{"node": "Node.js", "php": "PHP", "python": "Python", "go": "Go", "ruby": "Ruby", "wordpress": "WordPress"}
 
 // project returns the findings of one project. answered is false when OSV did
 // not answer everything.
@@ -178,7 +179,15 @@ func (a *assessor) project(ctx context.Context, project model.Project, most int)
 	if project.Incomplete {
 		a.note("project_incomplete", "project", project.Name, "stack", StackNames[project.Stack])
 	}
-	results, answered, err := a.data.Packages(ctx, project.Packages)
+	if project.Stack == "go" {
+		// go.mod names only the oldest Go that may build it, not the one that did.
+		a.note("go_stdlib", "project", project.Name)
+	}
+	results, answered, err := a.packages(ctx, project.Packages)
+	if err != nil {
+		return nil, false, err
+	}
+	offered, err := a.askDirectory(ctx, results)
 	if err != nil {
 		return nil, false, err
 	}
@@ -186,9 +195,14 @@ func (a *assessor) project(ctx context.Context, project model.Project, most int)
 	skipped := map[string]int{}
 	plans := []*plan{}
 	for _, result := range results {
-		name := result.Package.Name
+		name, newer := subjectOf(result.Package), offered.newer[result.Package]
 		known, before := seen.packages[name]
-		seen.packages[name] = result.Reason == "" && (known || !before)
+		checked := result.Reason == ""
+		// Without the directory an outdated one cannot be called solved.
+		if len(result.Vulns) == 0 && offered.missing(result.Package.Name) {
+			checked = false
+		}
+		seen.packages[name] = checked && (known || !before)
 		if result.Reason != "" {
 			skipped[result.Reason]++
 			continue
@@ -197,8 +211,8 @@ func (a *assessor) project(ctx context.Context, project model.Project, most int)
 		if result.CheckedAt.Before(a.oldest) {
 			a.oldest = result.CheckedAt
 		}
-		if len(result.Vulns) > 0 {
-			plans = append(plans, &plan{installed: result.Package, vulns: result.Vulns, known: slices.Clone(result.Vulns)})
+		if len(result.Vulns) > 0 || len(newer) > 0 {
+			plans = append(plans, &plan{installed: result.Package, vulns: result.Vulns, known: slices.Clone(result.Vulns), offered: newer})
 		}
 	}
 	if err := a.askEPSS(ctx, plans); err != nil {
@@ -206,7 +220,11 @@ func (a *assessor) project(ctx context.Context, project model.Project, most int)
 	}
 	exposed := exposureOf(project, a.server)
 	for _, p := range plans {
-		a.judge(p, project, exposed)
+		if len(p.vulns) > 0 {
+			a.judge(p, project, exposed)
+		} else {
+			p.severity, p.reasons = model.Grey, []string{ReasonOutdated}
+		}
 	}
 	targetsAnswered, err := a.recommend(ctx, plans)
 	if err != nil && ctx.Err() != nil {
@@ -230,6 +248,9 @@ func (a *assessor) project(ctx context.Context, project model.Project, most int)
 		}
 		findings = slices.Clone(findings[:most]) // lets go of the rest
 	}
+	if project.Stack == "wordpress" {
+		a.noteDirectory(project.Name, offered)
+	}
 	// Only now: nothing of a project that took too long may be counted.
 	a.report.seen[project.ID] = seen
 	for reason, count := range skipped {
@@ -245,7 +266,7 @@ func (a *assessor) project(ctx context.Context, project model.Project, most int)
 func makeFindings(project model.Project, plans []*plan) []model.Finding {
 	byName := map[string][]*plan{}
 	for _, p := range plans {
-		byName[p.installed.Name] = append(byName[p.installed.Name], p)
+		byName[subjectOf(p.installed)] = append(byName[subjectOf(p.installed)], p)
 	}
 	findings := []model.Finding{}
 	for _, name := range slices.Sorted(maps.Keys(byName)) {

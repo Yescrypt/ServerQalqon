@@ -44,7 +44,7 @@ func SSHConfig(ctx context.Context, socket string) (model.SSHConfig, []string, e
 	return config, answer.Warnings, err
 }
 
-// Containers returns the Docker containers.
+// Containers returns the containers of Docker and of the Podman of root.
 func Containers(ctx context.Context, socket string) ([]model.Container, []string, error) {
 	var containers []model.Container
 	answer, err := call(ctx, socket, collector.OpContainers, &containers)
@@ -63,6 +63,13 @@ func Logins(ctx context.Context, socket string) (model.Logins, []string, error) 
 	var logins model.Logins
 	answer, err := call(ctx, socket, collector.OpLogins, &logins)
 	return logins, answer.Warnings, err
+}
+
+// Access returns the SSH keys, sudoers files and crontabs of all accounts.
+func Access(ctx context.Context, socket string) (model.Access, []string, error) {
+	var access model.Access
+	answer, err := call(ctx, socket, collector.OpAccess, &access)
+	return access, answer.Warnings, err
 }
 
 // Projects returns the projects on the host and in running containers, and the

@@ -247,7 +247,7 @@ func TestPackagesNotSent(t *testing.T) {
 		npm("@secret/ui"), uncomparable, npm(""), npm(strings.Repeat("n", 215)),
 		{Ecosystem: "npm", Name: "noversion"},
 		{Ecosystem: "npm", Name: "longversion", Version: strings.Repeat("1", 101)},
-		{Ecosystem: "Go", Name: "gopkg", Version: "1"},
+		{Ecosystem: "crates.io", Name: "gopkg", Version: "1"},
 		npm("public"),
 	}
 	want := []string{ReasonPrivate, ReasonUncomparable, ReasonInvalid, ReasonInvalid, ReasonInvalid, ReasonInvalid, ReasonInvalid, ""}

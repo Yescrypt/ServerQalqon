@@ -21,6 +21,7 @@ const (
 	ReasonHigh           = "high"
 	ReasonEPSS           = "epss"
 	ReasonUnknown        = "unknown_severity"
+	ReasonOutdated       = "outdated" // WordPress only: no known problem, but a newer version
 	ReasonMinor          = "minor"
 
 	ReasonExposureUnknown = "exposure_unknown" // counted as open to the internet
@@ -32,7 +33,7 @@ const (
 
 // reasonOrder is the order in which they are shown.
 var reasonOrder = []string{ReasonMalicious, ReasonKEV, ReasonCriticalRemote, ReasonCritical, ReasonHigh, ReasonEPSS,
-	ReasonUnknown, ReasonMinor, ReasonExposureUnknown, ReasonDev, ReasonNotRunning, ReasonIndirect, ReasonLockOnly}
+	ReasonUnknown, ReasonMinor, ReasonOutdated, ReasonExposureUnknown, ReasonDev, ReasonNotRunning, ReasonIndirect, ReasonLockOnly}
 
 func sortReasons(reasons map[string]bool) []string {
 	return slices.SortedFunc(maps.Keys(reasons), func(a, b string) int {

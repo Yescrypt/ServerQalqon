@@ -76,6 +76,9 @@ func (fakeDatabases) OSVUpdated(context.Context) error { return nil }
 func (fakeDatabases) KEV(context.Context) (feeds.KEV, error) {
 	return feeds.KEV{CheckedAt: time.Now()}, nil
 }
+func (fakeDatabases) Offered(context.Context, model.Package) (feeds.Offer, error) {
+	return feeds.Offer{}, nil
+}
 func (fakeDatabases) EPSS(context.Context, []string) (map[string]feeds.Probability, error) {
 	return nil, nil
 }

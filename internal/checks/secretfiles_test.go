@@ -376,7 +376,7 @@ func TestSecretFilesHTTPAndHTTPS(t *testing.T) {
 // Another user of the server can add the name of a site to a block of his own.
 func TestSecretSiteOrder(t *testing.T) {
 	site := func(port uint16, tls bool) secretSite {
-		return secretSite{netip.AddrPortFrom(netip.IPv6Loopback(), port), tls, false}
+		return secretSite{netip.AddrPortFrom(netip.IPv6Loopback(), port), tls, false, false}
 	}
 	domain := secretDomain{}
 	for _, s := range []secretSite{site(8080, false), site(8443, true), site(80, false), site(443, true), site(443, true)} {
@@ -396,7 +396,7 @@ func TestSecretFilesRedirectFirst(t *testing.T) {
 	result := Result{}
 	scan := secretScan{secretCheck: testCheck(t, t.TempDir()), result: &result, unchecked: map[string]bool{}}
 	address := func(s *site) netip.AddrPort { return netip.MustParseAddrPort("127.0.0.1:" + s.port()) }
-	scan.askDomain(t.Context(), &secretDomain{name: "a.com", sites: []secretSite{{address(plain), false, false}, {address(secure), true, false}}})
+	scan.askDomain(t.Context(), &secretDomain{name: "a.com", sites: []secretSite{{address(plain), false, false, false}, {address(secure), true, false, false}}})
 	expect(t, result, "a.com/dump.sql secret_backup", "")
 	if len(plain.requests())+len(secure.requests()) > 10 {
 		t.Errorf("asked %v and %v", plain.requests(), secure.requests())
@@ -587,12 +587,17 @@ func TestSecretFilesOtherServers(t *testing.T) {
 		notes  string
 		covers bool
 	}{
-		"nothing":             {covers: true},
-		"apache":              {files: []string{"etc/apache2/apache2.conf"}, notes: "secret_other_server Apache"},
-		"only a folder":       {files: []string{"etc/apache2/conf-available/x.conf"}, covers: true},
-		"caddy":               {files: []string{"usr/bin/caddy"}, notes: "secret_other_server Caddy"},
-		"nginx elsewhere":     {files: []string{"usr/local/nginx/conf/nginx.conf"}, notes: "nginx_unreadable /etc/nginx/nginx.conf"},
-		"nginx and an apache": {files: []string{"etc/nginx/nginx.conf", "usr/sbin/httpd"}, notes: "secret_other_server Apache"}, // a.com may be there now
+		"nothing":          {covers: true},
+		"apache":           {files: []string{"etc/apache2/apache2.conf"}, covers: true},
+		"redhat apache":    {files: []string{"etc/httpd/conf/httpd.conf"}, covers: true},
+		"apache elsewhere": {files: []string{"usr/sbin/httpd"}, notes: "apache_unreadable /etc/apache2/apache2.conf"},
+		"only a folder":    {files: []string{"etc/apache2/conf-available/x.conf"}, covers: true},
+		"empty caddyfile":  {files: []string{"etc/caddy/Caddyfile"}, covers: true},
+		"caddy elsewhere":  {files: []string{"usr/bin/caddy"}, notes: "caddy_unreadable /etc/caddy/Caddyfile"},
+		"caddy with json":  {files: []string{"etc/caddy/Caddyfile", "etc/caddy/caddy.json"}, notes: "caddy_unreadable /etc/caddy/caddy.json"},
+		"nginx elsewhere":  {files: []string{"usr/local/nginx/conf/nginx.conf"}, notes: "nginx_unreadable /etc/nginx/nginx.conf"},
+		"all three broken": {files: []string{"usr/sbin/nginx", "usr/sbin/httpd", "usr/bin/caddy"},
+			notes: "nginx_unreadable /etc/nginx/nginx.conf\napache_unreadable /etc/apache2/apache2.conf\ncaddy_unreadable /etc/caddy/Caddyfile"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()

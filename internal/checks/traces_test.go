@@ -50,7 +50,7 @@ func TestTraces(t *testing.T) {
 	if got := read(); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	if shown := (Trace{TraceRoot, "root\u200b"}).Shown(); shown != `"root\u200b"` {
+	if shown := (Trace{Kind: TraceRoot, Name: "root\u200b"}).Shown(); shown != `"root\u200b"` {
 		t.Error("it looks like the real one:", shown)
 	}
 	write("etc/ld.so.preload", "/tmp/x.so\n")

@@ -60,6 +60,9 @@ func refuse(f model.Finding) []string {
 		return []string{"commands.no_fix"}
 	case len(f.Fixes) > 1 || strings.Contains(f.Target, ","):
 		return []string{"commands.several_versions"}
+	// wp-cli is often missing and cannot update premium plugins.
+	case f.Stack == "wordpress":
+		return append([]string{"commands.wp_admin"}, wait(f)...)
 	case f.Container != "":
 		return append([]string{"commands.container"}, wait(f)...)
 	case !known:
@@ -95,6 +98,9 @@ var (
 	npmName      = regexp.MustCompile(`^(@[A-Za-z0-9_][A-Za-z0-9._-]*/)?[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 	composerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	pythonName   = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
+	// A module path starts with a domain, so "all" or "std" are not accepted.
+	goName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*\.[A-Za-z0-9.-]+(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$`)
+	gemName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 	// It starts with a digit, so that a tag such as "latest" is not a version.
 	versionPattern = regexp.MustCompile(`^v?[0-9][A-Za-z0-9.+_-]*$`)
 	pathPattern    = regexp.MustCompile(`^/[A-Za-z0-9 ._/@+,:-]+$`)

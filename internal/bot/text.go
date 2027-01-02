@@ -20,8 +20,6 @@ const (
 
 var icons = map[model.Severity]string{model.Red: "🔴", model.Yellow: "🟡", model.Grey: "⚪"}
 
-var stacks = map[string]string{"node": "Node.js", "php": "PHP", "python": "Python"}
-
 // Telegram makes links of everything that looks like an address, and anybody can
 // call a folder "fix-it-at.evil.com". Nothing in <code> becomes a link. The marks
 // stand for the tags until the value is escaped; names never have such characters.
@@ -65,7 +63,7 @@ func (b *Bot) params(f model.Finding) map[string]string {
 	if len(names) > namesMost {
 		names = append(slices.Clone(names[:namesMost]), "...")
 	}
-	stack := stacks[f.Stack]
+	stack := assess.StackNames[f.Stack]
 	return map[string]string{"subject": subject, "current": f.Current, "target": f.Target, "port": number(f.Port),
 		"date": date, "names": strings.Join(names, ", "), "project": f.ProjectName, "stack": stack, "container": f.Container}
 }
@@ -82,6 +80,8 @@ func (b *Bot) title(f model.Finding) string {
 		key := "bot.title_package_" + string(f.Severity)
 		if slices.Contains(f.Reasons, assess.ReasonMalicious) {
 			key = "bot.title_malicious"
+		} else if onlyOutdated(f) {
+			key = "bot.title_outdated"
 		}
 		return b.t(key, params) + place
 	case checks.KindEOL:
@@ -125,7 +125,7 @@ func (b *Bot) packageText(f model.Finding) []string {
 		facts = append(facts, b.fact("bot.attacks", b.t("bot.attacks_now", nil)))
 	case slices.Contains(f.Reasons, assess.ReasonEPSS):
 		facts = append(facts, b.fact("bot.attacks", b.t("bot.attacks_soon", nil)))
-	default:
+	case !onlyOutdated(f):
 		facts = append(facts, b.fact("bot.attacks", b.t("bot.attacks_unknown", nil)))
 	}
 	solution := []string{}
@@ -163,7 +163,15 @@ func (b *Bot) packageText(f model.Finding) []string {
 
 // impact is our own text when the kind of the vulnerability is known, else the
 // English one of the database.
+// onlyOutdated: no hole is known, but there is a newer version.
+func onlyOutdated(f model.Finding) bool {
+	return slices.Contains(f.Reasons, assess.ReasonOutdated) && len(f.VulnIDs) == 0
+}
+
 func (b *Bot) impact(f model.Finding) string {
+	if onlyOutdated(f) {
+		return b.t("bot.impact_outdated", nil)
+	}
 	if key := advice.Impact(f); key != "" {
 		return b.t(key, nil)
 	}
@@ -205,7 +213,11 @@ func (b *Bot) serverText(f model.Finding) []string {
 	default: // the reasons of the others tell what to do
 		details, advice = nil, details
 	}
-	parts := []string{b.fact("bot.may_happen", b.t("bot.may_"+f.Kind, nil))}
+	may := "bot.may_" + f.Kind
+	if slices.Contains(f.Reasons, checks.ReasonSecretLimited) {
+		may = "bot.may_secret_limited"
+	}
+	parts := []string{b.fact("bot.may_happen", b.t(may, nil))}
 	if len(details) > 0 {
 		parts = append(parts, b.fact("bot.details", strings.Join(details, "\n")))
 	}

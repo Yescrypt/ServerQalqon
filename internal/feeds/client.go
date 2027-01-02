@@ -36,12 +36,15 @@ const (
 var allowedHosts = map[string]bool{
 	"api.github.com":       true,
 	"api.osv.dev":          true,
+	"api.wordpress.org":    true,
 	"www.cisa.gov":         true,
 	"api.first.org":        true,
 	"endoflife.date":       true,
 	"registry.npmjs.org":   true,
 	"pypi.org":             true,
 	"repo.packagist.org":   true,
+	"proxy.golang.org":     true,
+	"rubygems.org":         true,
 	"stat.ripe.net":        true,
 	"internetdb.shodan.io": true,
 }

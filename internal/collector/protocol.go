@@ -27,6 +27,7 @@ const (
 	OpServices   = "services"
 	OpProjects   = "projects"
 	OpLogins     = "logins"
+	OpAccess     = "access"
 )
 
 // The only error texts that leave the collector. Details stay in its log.

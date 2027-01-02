@@ -32,7 +32,9 @@ const (
 	whoPerUser   = 4
 	failedShown  = 50 // the collector sends no more
 	shellsShown  = 10
-	roamsFrom    = 5 // large networks
+	roamsFrom    = 5  // large networks
+	suspectsMost = 10 // lines in a message
+	suspectAgain = 30 * day
 	shellsMost   = 5 // for each user of each service in a day
 	ipTime       = time.Minute
 )
@@ -71,7 +73,7 @@ func (b *Bot) startLogins(ctx context.Context) {
 		return func() {
 			if err == nil {
 				b.loginsFailed = 0
-				err = b.newShells(ctx, logins.Shells)
+				err = errors.Join(b.newShells(ctx, logins.Shells), b.newSuspects(ctx, logins.Suspects))
 			} else if b.loginsFailed++; b.loginsFailed >= loginsBlind {
 				if err := b.newWarnings(ctx, []string{collector.WarnLoginsUnknown, collector.WarnShellsUnknown}); err != nil {
 					slog.Error("save a message", "error", err)
@@ -110,7 +112,7 @@ func (b *Bot) newWarnings(ctx context.Context, warnings []string) error {
 		switch key {
 		case "bot.who_failed_cut":
 			continue // usual on a server that many try; it matters only together with a login
-		case "bot.who_quiet", "bot.who_shells_unknown":
+		case "bot.who_quiet", "bot.who_shells_unknown", "bot.who_console_unknown":
 			every = 7 * day
 		}
 		if age := b.Now().Sub(warned[key]); age >= 0 && age < every {
@@ -145,6 +147,8 @@ func warningTexts(warnings []string) []string {
 			key = "bot.who_failed_cut"
 		case collector.WarnShellsUnknown:
 			key = "bot.who_shells_unknown"
+		case collector.WarnConsoleUnknown:
+			key = "bot.who_console_unknown"
 		}
 		if !slices.Contains(keys, key) {
 			keys = append(keys, key)
@@ -316,6 +320,8 @@ func guessable(l model.Login) bool { return l.Method != "publickey" }
 // Who guesses from many addresses has few tries on the one that got in.
 func (b *Bot) newLoginNote(l model.Login, count, guesses int, uncounted bool) string {
 	switch {
+	case l.Method == "console":
+		return b.t("bot.login_console_note", nil)
 	case !guessable(l) && count > failedDanger:
 		return b.t("bot.login_key", map[string]string{"count": number(count)})
 	case !guessable(l):
@@ -396,7 +402,7 @@ func (b *Bot) addLogin(ctx context.Context, key string, priority int, l model.Lo
 func (b *Bot) loginParams(l model.Login, count int) map[string]string {
 	unread := b.t("bot.login_unread", nil)
 	method := cmp.Or(l.Method, unread)
-	if method == "password" || method == "publickey" {
+	if method == "password" || method == "publickey" || method == "console" {
 		method = b.t("bot.login_"+method, nil)
 	}
 	return map[string]string{"server": b.Config.ServerName, "user": cmp.Or(l.User, unread), "ip": b.address(l.IP),
@@ -477,6 +483,47 @@ func (b *Bot) newShells(ctx context.Context, shells []model.RemoteShell) error {
 	return nil
 }
 
+// newSuspects tells about programs that seldom run on a healthy server. They must
+// be there in two looks, because installers start such programs for a moment.
+func (b *Bot) newSuspects(ctx context.Context, suspects []model.Suspect) error {
+	told, seen := maps.Clone(b.plan.Suspects), map[string]bool{}
+	if told == nil {
+		told = map[string]time.Time{}
+	}
+	maps.DeleteFunc(told, func(_ string, at time.Time) bool { age := b.Now().Sub(at); return age < 0 || age >= suspectAgain })
+	lines, priority := []string{}, news
+	for _, s := range suspects {
+		process := strings.Join([]string{s.Kind, number(s.PID), s.Process}, " ")
+		seen[process] = true
+		unit := s.Unit
+		if strings.HasPrefix(unit, "docker-") || strings.HasPrefix(unit, "session-") {
+			unit, _, _ = strings.Cut(unit, "-") // the rest is new every time
+		}
+		key := strings.Join([]string{s.Kind, s.User, unit, s.Process}, "\n")
+		if _, known := told[key]; known || !b.suspectsSeen[process] {
+			continue
+		}
+		told[key] = b.Now()
+		if s.Kind == model.SuspectWebShell {
+			priority = urgent
+		}
+		if len(lines) < suspectsMost {
+			lines = append(lines, b.t("bot.suspect_"+s.Kind, map[string]string{"user": s.User, "process": s.Process, "pid": number(s.PID), "unit": cmp.Or(s.Unit, b.t("bot.login_unread", nil))}))
+		}
+	}
+	b.suspectsSeen = seen
+	if len(lines) == 0 {
+		return nil
+	}
+	text := b.t("bot.suspects", map[string]string{"server": b.Config.ServerName}) + "\n\n" + strings.Join(lines, "\n") + "\n\n" + b.t("bot.suspects_look", nil)
+	if err := b.add(ctx, "", priority, waiting{About: aboutText, Text: text}); err != nil {
+		return err
+	}
+	b.plan.Suspects = told
+	b.savePlan(ctx)
+	return nil
+}
+
 func (b *Bot) shellText(key string, s model.RemoteShell) string {
 	way := b.t("bot.shell_out", map[string]string{"port": number(s.Port)})
 	if s.Inbound {
@@ -484,6 +531,9 @@ func (b *Bot) shellText(key string, s model.RemoteShell) string {
 	}
 	text := b.t(key, map[string]string{"server": b.Config.ServerName, "user": s.User, "process": s.Process, "pid": number(s.PID),
 		"ip": b.address(s.IP), "unit": cmp.Or(s.Unit, b.t("bot.login_unread", nil))})
+	if s.Via != "" {
+		way += ", " + b.t("bot.shell_via", map[string]string{"program": s.Via})
+	}
 	return strings.Replace(text, "[way]", way, 1)
 }
 

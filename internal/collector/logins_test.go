@@ -79,7 +79,7 @@ func TestLogins(t *testing.T) {
 	want := model.Logins{Accepted: []model.Login{{At: at(1000), User: "debian", IP: "10.0.2.2", Method: "publickey"},
 		{At: at(999), User: "root", IP: "2001:db8::1", Method: "password"}, {At: at(998)}},
 		Failed:  []model.FailedLogins{{IP: "127.0.0.1", Count: 3, Passwords: 3, Last: at(996)}, {IP: "192.0.2.7", Count: 2, Last: at(1000)}, {IP: "192.0.2.9", Count: 1, Last: at(992)}},
-		Guesses: 3, Guessers: 1, Shells: []model.RemoteShell{}}
+		Guesses: 3, Guessers: 1, Shells: []model.RemoteShell{}, Suspects: []model.Suspect{}}
 	if !reflect.DeepEqual(got, want) || len(warnings) != 0 {
 		t.Errorf("got  %+v %q\nwant %+v", got, warnings, want)
 	}
@@ -340,7 +340,7 @@ func TestLoginsAfterASlowJournal(t *testing.T) {
 }
 
 func TestLongLinesAreNotKept(t *testing.T) {
-	if got := journalLines(journalOf(loginsExe, strings.Repeat("x", longestLine+1))); len(got) != 1 || got[0].message != "" {
+	if got := journalLines(journalOf(loginsExe, strings.Repeat("x", longestLine+1)), journalSSHD.files); len(got) != 1 || got[0].message != "" {
 		t.Errorf("%d lines", len(got))
 	}
 }
@@ -368,5 +368,56 @@ func TestLoginsReadsAgainAfterAnError(t *testing.T) {
 	}
 	if want := fmt.Sprintf("--since=@%d", first.Add(-journalOverlap).Unix()); asked != want {
 		t.Errorf("asked %s, want %s", asked, want)
+	}
+}
+
+// The texts are those of login.c in util-linux 2.41 and in shadow 4.13.
+func TestLoginsAtTheConsole(t *testing.T) {
+	const exe = "/usr/bin/login"
+	read := func(console []byte, consoleErr error) (model.Logins, []string) {
+		t.Helper()
+		r := loginReader{now: func() time.Time { return time.Unix(1000, 0) }, settings: func(context.Context) ([]byte, error) { return nil, nil },
+			journal: func(_ context.Context, args ...string) ([]byte, error) {
+				switch {
+				case slices.Contains(args, "SYSLOG_IDENTIFIER=login"):
+					if !slices.Contains(args, "_UID=0") || !slices.Contains(args, "--grep="+consoleLines) || slices.Contains(args, "SYSLOG_IDENTIFIER=sshd") {
+						t.Errorf("asked %q", args)
+					}
+					return console, consoleErr
+				case slices.Contains(args, "--grep=^Accepted "):
+					return journalOf(loginsExe, "x", "Accepted password for ann from 192.0.2.1 port 1 ssh2")[len(journalOf(loginsExe, "x")):], nil
+				}
+				return nil, nil
+			}}
+		root := procTestTree(t)
+		logins, warnings, err := r.read(t.Context(), root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return logins, warnings
+	}
+	lines := []string{"ROOT LOGIN ON tty1", "LOGIN ON ttyS0 BY bob", "LOGIN ON pts/1 BY bob FROM host.example", "ROOT LOGIN ON tty1 FROM host",
+		"ROOT LOGIN  on '/dev/tty1'", "LOGIN ON tty1 BY bob and more"}
+	logins, warnings := read(journalOf(exe, lines...), nil)
+	users := []string{}
+	for _, l := range logins.Accepted {
+		users = append(users, l.Method+" "+l.User+" "+l.IP)
+	}
+	want := []string{"console root ", "password ann 192.0.2.1", "console bob ", "console bob ", "console root ", "console root ", "console  "}
+	if !slices.Equal(users, want) || len(warnings) != 0 {
+		t.Errorf("got  %q %q\nwant %q", users, warnings, want)
+	}
+	if logins, warnings := read(journalOf("/usr/bin/logger", lines[0]), nil); len(logins.Accepted) != 1 || !slices.Equal(warnings, []string{WarnLoginsOther}) {
+		t.Errorf("forged: %+v %q", logins.Accepted, warnings)
+	}
+	if logins, _ := read(journalOf("", lines[0]), nil); len(logins.Accepted) != 2 || !logins.Accepted[0].Unverified {
+		t.Errorf("without a program: %+v", logins.Accepted)
+	}
+	if logins, warnings := read(nil, errors.New("x")); len(logins.Accepted) != 1 || !slices.Equal(warnings, []string{WarnConsoleUnknown}) {
+		t.Errorf("an error hides SSH: %+v %q", logins.Accepted, warnings)
+	}
+	many := slices.Repeat([]string{lines[0]}, loginsMost)
+	if logins, warnings := read(journalOf(exe, many...), nil); len(logins.Accepted) != loginsMost+1 || !slices.Equal(warnings, []string{WarnLoginsCut}) {
+		t.Errorf("many: %d %q", len(logins.Accepted), warnings)
 	}
 }

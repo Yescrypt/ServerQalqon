@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +72,7 @@ func dockerTestLog(t *testing.T) *bytes.Buffer {
 
 func dockerTestRead(t *testing.T, socket string) ([]model.Container, []string) {
 	t.Helper()
-	containers, warnings, err := dockerReadAll(t.Context(), socket)
+	containers, warnings, err := dockerReadAll(t.Context(), engineDocker, socket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +234,7 @@ func TestDockerHonoursContext(t *testing.T) {
 	socket := dockerTestHandler(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	if _, _, err := dockerReadAll(ctx, socket); err == nil {
+	if _, _, err := dockerReadAll(ctx, engineDocker, socket); err == nil {
 		t.Error("no error after the deadline")
 	}
 }
@@ -282,5 +283,45 @@ func TestDockerSocketMounted(t *testing.T) {
 				t.Errorf("%s: got %v", body, got)
 			}
 		}
+	}
+}
+
+// The answer has the form that compat/containers.go of Podman 5.3 writes.
+func TestPodman(t *testing.T) {
+	details, err := os.ReadFile("testdata/podman_inspect.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	podman := dockerTestServer(t, map[string]string{"/containers/json?all=1": fmt.Sprintf(`[{"Id":%q}]`, dockerTestB), "/containers/" + dockerTestB + "/json": string(details)})
+	docker := dockerTestServer(t, dockerTestAnswers(`{"Name":"/web","State":{"Status":"running","Pid":7}}`))
+	none := filepath.Join(t.TempDir(), "none")
+	read := func(e containerEngines) ([]model.Container, []string) {
+		t.Helper()
+		containers, warnings, err := e.read(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return containers, warnings
+	}
+	containers, warnings := read(containerEngines{none, podman, none, none})
+	if len(containers) != 1 || len(warnings) != 0 { // and not that there is no Docker
+		t.Fatalf("%+v %q", containers, warnings)
+	}
+	c := containers[0]
+	if !c.Podman || c.Name != "api" || c.PID != 4242 || c.State != "running" || c.WorkingDir != "/app" || c.Versions["NODE_VERSION"] != "22.1.0" ||
+		len(c.Versions) != 1 || len(c.Ports) != 1 || c.Ports[0].HostPort != 8080 || c.StartedAt.IsZero() {
+		t.Errorf("%+v", c)
+	}
+	if containers, _ = read(containerEngines{docker, podman, none, none}); len(containers) != 2 || !containers[0].Podman || containers[1].Podman {
+		t.Errorf("both: %+v", containers)
+	}
+	if containers, _ = read(containerEngines{docker, docker, none, none}); len(containers) != 1 || containers[0].Podman {
+		t.Errorf("one daemon behind both sockets: %+v", containers)
+	}
+	if _, warnings = read(containerEngines{none, none, none, none}); !slices.Equal(warnings, []string{WarnDockerMissing}) {
+		t.Errorf("neither: %q", warnings)
+	}
+	if _, warnings = read(containerEngines{none, none, "/bin/sh", none}); !slices.Equal(warnings, []string{WarnPodmanNotRunning}) {
+		t.Errorf("no socket: %q", warnings)
 	}
 }

@@ -165,7 +165,7 @@ func TestWhoAndAddress(t *testing.T) {
 	w.server.logins.Failed = []model.FailedLogins{{IP: "192.0.2.9", Count: 7}}
 	w.server.loginWarnings = []string{collector.WarnLoginsCut}
 	w.write(owner, "/kim")
-	w.contains(w.telegram.last(), "<code>root</code>", "192.0.2.9", "7 marta", "juda ko'p", "faqat SSH")
+	w.contains(w.telegram.last(), "<code>root</code>", "192.0.2.9", "7 marta", "juda ko'p", "Docker yoki hosting paneli orqali kirganlar")
 
 	w.server.ipInfo = feeds.IPInfo{Country: "NL", Provider: "<b>x</b> evil.com", Network: "NET", Range: "192.0.2.0/24", Abuse: "abuse@example.com"}
 	list := w.telegram.last()

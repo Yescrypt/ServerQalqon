@@ -163,6 +163,9 @@ type fakeServer struct {
 	traces        []checks.Trace
 	tracesBlind   []string
 	tracesErr     error
+	access        []checks.Trace
+	accessBlind   []string
+	accessErr     error
 	ipInfo        feeds.IPInfo
 	ipErr         error
 	askedIPs      []string
@@ -207,6 +210,10 @@ func (s *fakeServer) Logins(context.Context) (model.Logins, []string, error) {
 
 func (s *fakeServer) Traces() ([]checks.Trace, []string, error) {
 	return s.traces, s.tracesBlind, s.tracesErr
+}
+
+func (s *fakeServer) Access(context.Context) ([]checks.Trace, []string, error) {
+	return s.access, s.accessBlind, s.accessErr
 }
 
 func (s *fakeServer) Packaged(_ context.Context, path string) bool {

@@ -30,6 +30,7 @@ var projectPrograms = []struct {
 	{"node", regexp.MustCompile(`^(node|nodejs|bun)$`)},
 	{"php", regexp.MustCompile(`^php(-fpm|-cgi)?[0-9.]*$`)},
 	{"python", regexp.MustCompile(`^(python[0-9.]*|gunicorn|uvicorn|uwsgi|hypercorn|daphne|celery)$`)},
+	{"ruby", regexp.MustCompile(`^(ruby[0-9.]*|puma|unicorn|sidekiq)$`)},
 }
 
 // projectSitePackages finds the environment in the path of a loaded library.
@@ -56,8 +57,8 @@ type projectProcesses struct {
 	complete bool
 }
 
-// projectReadProcesses finds the processes of the host that run node, php or
-// python. containers are the ids of the containers that Docker knows.
+// projectReadProcesses finds the processes of the host that run node, php,
+// python or ruby. containers are the ids of the containers that Docker knows.
 func projectReadProcesses(ctx context.Context, procRoot string, host *projectSpace, containers []string) projectProcesses {
 	known, err := servicesReadHost(procRoot)
 	if err != nil {

@@ -2,8 +2,11 @@ package checks
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/Yescrypt/serverqalqon/internal/assess"
+	"github.com/Yescrypt/serverqalqon/internal/collector"
 	"github.com/Yescrypt/serverqalqon/internal/model"
 )
 
@@ -19,16 +22,22 @@ const (
 	ReasonSSHKeysOff   = "ssh_keys_off" // keys must be allowed before passwords are switched off
 	ReasonSSHMatch     = "ssh_match"    // can be different for some users
 	ReasonSSHNotLoaded = "ssh_not_loaded"
+	ReasonSSHUsers     = "ssh_match_users" // only for those in Current
 )
 
 // SSH judges the settings that sshd really uses, as the collector read them.
 func SSH(read func(ctx context.Context) (model.SSHConfig, []string, error)) Check {
 	return Check{Name: "ssh", Kinds: []string{KindSSH}, Run: func(ctx context.Context) (Result, error) {
-		config, _, err := read(ctx)
+		config, warnings, err := read(ctx)
 		if err != nil {
 			return Result{}, err
 		}
-		return judgeSSH(config), nil
+		result := judgeSSH(config)
+		if slices.Contains(warnings, collector.WarnSSHMatchUsers) {
+			result.Notes = append(result.Notes, assess.Note{Code: "ssh_match_unknown"})
+			result.Covers = func(model.Finding) bool { return false }
+		}
+		return result, nil
 	}}
 }
 
@@ -53,13 +62,37 @@ func judgeSSH(c model.SSHConfig) Result {
 		result.Notes = append(result.Notes, assess.Note{Code: "ssh_not_loaded"})
 		result.Covers = notCovered
 	}
+	empty, password := matchUsers(c)
 	if c.PermitEmptyPasswords == "yes" {
 		result.Findings = append(result.Findings, finding(KindSSH, model.Red, SubjectEmptyPasswords, append([]string{ReasonSSHEmpty}, about...)...))
+	} else if len(empty) > 0 {
+		f := finding(KindSSH, model.Red, SubjectEmptyPasswords, append([]string{ReasonSSHUsers, ReasonSSHEmpty}, about...)...)
+		f.Current = strings.Join(empty, ", ")
+		result.Findings = append(result.Findings, f)
 	}
 	if reasons := passwordReasons(c); len(reasons) > 0 {
 		result.Findings = append(result.Findings, finding(KindSSH, model.Yellow, SubjectPasswords, append(reasons, about...)...))
+	} else if len(password) > 0 {
+		f := finding(KindSSH, model.Yellow, SubjectPasswords, append([]string{ReasonSSHUsers, ReasonSSHPassword}, about...)...)
+		f.Current = strings.Join(password, ", ")
+		result.Findings = append(result.Findings, f)
 	}
 	return result
+}
+
+// matchUsers names those who can log in with an empty password or with a
+// password at all, because a Match block lets them.
+func matchUsers(c model.SSHConfig) (empty, password []string) {
+	for _, u := range c.MatchUsers {
+		if u.PasswordAuthentication != "yes" && u.KbdInteractiveAuthentication != "yes" || u.User == "root" && u.PermitRootLogin != "yes" {
+			continue
+		}
+		password = append(password, u.User)
+		if u.PermitEmptyPasswords == "yes" {
+			empty = append(empty, u.User)
+		}
+	}
+	return empty, password
 }
 
 // PasswordsOff is true only when that is sure for every user.

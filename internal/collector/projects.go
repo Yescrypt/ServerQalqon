@@ -57,7 +57,16 @@ func (p projectPlace) compare(other projectPlace) int {
 		}
 		return 1
 	}
-	return cmp.Or(cmp.Compare(p.space.container.Name, other.space.container.Name), cmp.Compare(p.path, other.path))
+	a, b := p.space.container, other.space.container
+	return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(p.path, other.path),
+		cmp.Compare(projectEngine(a), projectEngine(b)), cmp.Compare(a.ID, b.ID)) // the two engines can have containers of one name
+}
+
+func projectEngine(container model.Container) string {
+	if container.Podman {
+		return enginePodman
+	}
+	return engineDocker
 }
 
 func (p projectPlace) name() string {
@@ -124,7 +133,7 @@ type projectScan struct {
 }
 
 // readProjects finds the projects on the host and in running containers.
-func readProjects(ctx context.Context, procRoot, configPath, docker string) ([]model.Project, []model.Unchecked, []string, error) {
+func readProjects(ctx context.Context, procRoot, configPath string, engines containerEngines) ([]model.Project, []model.Unchecked, []string, error) {
 	settings, err := config.Load(configPath)
 	if err != nil {
 		// Without the list of excluded folders we could read what the owner forbade.
@@ -139,7 +148,7 @@ func readProjects(ctx context.Context, procRoot, configPath, docker string) ([]m
 	if !scan.openHost(procRoot) {
 		return []model.Project{}, projectNothingChecked(), []string{"projects: the server's list of mounts could not be read, nothing was scanned"}, nil
 	}
-	ids := scan.openContainers(timed, procRoot, docker)
+	ids := scan.openContainers(timed, procRoot, engines)
 	scan.processes = projectReadProcesses(timed, procRoot, scan.host, ids)
 	scan.run(timed, scan.sources())
 	scan.readContainerEnvironments(timed)
@@ -237,13 +246,13 @@ func (s *projectScan) openHost(procRoot string) bool {
 	return true
 }
 
-// openContainers returns the ids of all containers that Docker knows.
-func (s *projectScan) openContainers(ctx context.Context, procRoot, docker string) []string {
+// openContainers returns the ids of all containers that the engines know.
+func (s *projectScan) openContainers(ctx context.Context, procRoot string, engines containerEngines) []string {
 	// Docker gets a part of the time, so that a daemon that hangs does not
 	// keep us from the folders of the host.
 	limited, cancel := context.WithTimeout(ctx, projectDockerTime)
 	defer cancel()
-	list, warnings, err := dockerReadAll(limited, docker)
+	list, warnings, err := engines.read(limited)
 	if err != nil {
 		s.limits = append(s.limits, "docker: answers too slowly, not all containers are checked")
 		s.missContainers()
@@ -253,6 +262,9 @@ func (s *projectScan) openContainers(ctx context.Context, procRoot, docker strin
 		if warning != WarnDockerMissing && projectListIncomplete(warning) { // without Docker there is nothing to miss
 			s.missContainers()
 		}
+	}
+	if engines.hasRootless() {
+		s.add("docker", WarnPodmanRootless)
 	}
 	excluded := []projectLocation{}
 	for _, name := range s.host.excludedPaths {
@@ -632,6 +644,7 @@ func (f *projectFolder) noteContainer() {
 	if f.place.space.container.ID != "" {
 		f.started("node", f.place.space.container.StartedAt)
 		f.started("python", f.place.space.container.StartedAt)
+		f.started("ruby", f.place.space.container.StartedAt)
 	}
 }
 
@@ -808,6 +821,11 @@ func (s *projectScan) build() []model.Project {
 	for _, seen := range s.join(folders) {
 		project := s.project(seen.folder, seen.found)
 		project.Incomplete = seen.incomplete
+		if place, ok := seen.onHost(); ok && project.ContainerID != "" {
+			// A folder of the host that a container shows. It keeps the ID that it
+			// has without the container, or all its findings would be new then.
+			project.ID = s.hostID(place, seen.found.Stack)
+		}
 		for used[project.ID] {
 			// Only for containers whose long names are equal after shortening, and
 			// for the old and the new task of a Swarm service during an update, or
@@ -821,6 +839,20 @@ func (s *projectScan) build() []model.Project {
 	return projects
 }
 
+// onHost returns the place on the host that the entry stands for.
+func (seen *projectSeen) onHost() (projectPlace, bool) {
+	for _, place := range seen.joined {
+		if place.space.container.ID == "" {
+			return place, true
+		}
+	}
+	return projectPlace{}, false
+}
+
+func (s *projectScan) hostID(place projectPlace, stack string) string {
+	return projectID("host", "", s.shownPath(place), stack)
+}
+
 func (s *projectScan) project(folder *projectFolder, found inventory.Found) model.Project {
 	container := folder.place.space.container
 	shown := s.shownPath(folder.place)
@@ -829,10 +861,10 @@ func (s *projectScan) project(folder *projectFolder, found inventory.Found) mode
 		Packages: found.Packages, ManifestAt: found.ManifestAt, Owner: found.Owner, OnlyRunning: folder.source != nil && folder.source.processes,
 	}
 	if container.ID == "" {
-		project.ID = projectID("host", "", shown, found.Stack)
+		project.ID = s.hostID(folder.place, found.Stack)
 		project.Name = model.CleanName(projectFolderName(shown))
 	} else {
-		project.ID = projectID("docker", projectStableName(container.Name), shown, found.Stack)
+		project.ID = projectID(projectEngine(container), projectStableName(container.Name), shown, found.Stack)
 	}
 	if project.Packages == nil {
 		project.Packages = []model.Package{} // null in JSON would mean something else
@@ -849,12 +881,13 @@ func (s *projectScan) project(folder *projectFolder, found inventory.Found) mode
 	return project
 }
 
-// state: php-fpm is not tied to a folder, so nothing is known about PHP. "no"
+// state: php-fpm is not tied to a folder, so nothing is known about PHP and
+// WordPress. A Go program can have any name and runs without its source. "no"
 // is only for sure when every process of the technology belongs to a project.
 func (s *projectScan) state(folder *projectFolder, stack string) (string, time.Time) {
 	started, running := folder.running[stack]
 	switch {
-	case stack == "php":
+	case stack == "php", stack == "wordpress", stack == "go":
 		return "unknown", time.Time{}
 	case running:
 		return "yes", started

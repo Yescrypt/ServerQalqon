@@ -29,14 +29,32 @@ func (b *Bot) startTraces(ctx context.Context) {
 		return
 	}
 	b.tracesNext = b.Now().Add(tracesEvery)
-	known, seen := b.plan.Traces, b.tracesSeen
+	known, kinds, seen := b.plan.Traces, b.plan.TraceKinds, b.tracesSeen
+	if known != nil && kinds == nil { // written by a version that knew only these
+		kinds = checks.LocalKinds
+	}
 	b.start(ctx, &b.tracesBusy, tracesTime, func(limited context.Context) func() {
 		all, blind, err := b.Server.Traces()
 		if err != nil {
 			slog.Warn("the users and services are not known", "error", err)
 			return func() { b.tracesUnknown(ctx) }
 		}
-		fresh, waiting := b.freshTraces(limited, all, known, seen)
+		unread := slices.Clone(blind)
+		access, more, err := b.Server.Access(limited)
+		if err != nil {
+			unread = append(unread, checks.AccessKinds...)
+			slog.Warn("the SSH keys and the rules of sudo are not known", "error", err)
+			more = checks.AccessKinds
+		}
+		all, blind = append(all, access...), append(blind, more...)
+		fresh, waiting := b.freshTraces(limited, all, known, kinds, seen)
+		for _, kind := range slices.Concat(checks.LocalKinds, checks.AccessKinds) {
+			// Any user can spoil the reading of his own keys. That must not keep
+			// the keys of the others "never read", because then no new one is told.
+			if !slices.Contains(unread, kind) && !slices.Contains(kinds, kind) {
+				kinds = append(slices.Clone(kinds), kind)
+			}
+		}
 		return func() {
 			if len(blind) > 0 {
 				b.tracesUnknown(ctx)
@@ -60,8 +78,8 @@ func (b *Bot) startTraces(ctx context.Context) {
 					keys = append(keys, key)
 				}
 			}
-			if known == nil || !slices.Equal(keys, known) {
-				b.plan.Traces = keys
+			if known == nil || !slices.Equal(keys, known) || !slices.Equal(kinds, b.plan.TraceKinds) {
+				b.plan.Traces, b.plan.TraceKinds = keys, kinds
 				b.savePlan(ctx)
 			}
 			b.flush(ctx)
@@ -92,16 +110,19 @@ func (b *Bot) tracesUnknown(ctx context.Context) {
 // freshTraces leaves out what the first look finds, but for what no healthy
 // server has. A new file waits for the second look: while a package is being
 // installed, nobody knows yet that the file belongs to it.
-func (b *Bot) freshTraces(ctx context.Context, all []checks.Trace, known []string, seen map[string]bool) (fresh []checks.Trace, waiting map[string]bool) {
+func (b *Bot) freshTraces(ctx context.Context, all []checks.Trace, known, kinds []string, seen map[string]bool) (fresh []checks.Trace, waiting map[string]bool) {
 	waiting = map[string]bool{}
 	asked := 0
 	for _, trace := range all {
 		key := trace.Key()
 		never := trace.Kind == checks.TraceRoot || trace.Kind == checks.TracePreload
-		if slices.Contains(known, key) || known == nil && !never {
+		if slices.Contains(known, key) || !slices.Contains(kinds, trace.Kind) && !never {
 			continue
 		}
-		if trace.Kind == checks.TraceUnit || trace.Kind == checks.TraceCron {
+		// A file of sudo that was there before belongs to a package perhaps, but
+		// its new content does not.
+		changed := trace.Mark != "" && slices.ContainsFunc(known, func(old string) bool { return strings.HasPrefix(old, trace.Kind+" "+trace.Name+"\n") })
+		if trace.Kind == checks.TraceUnit || trace.Kind == checks.TraceCron || trace.Kind == checks.TraceSudoers && !changed {
 			if !seen[key] {
 				waiting[key] = true
 				continue
@@ -119,8 +140,8 @@ func (b *Bot) freshTraces(ctx context.Context, all []checks.Trace, known []strin
 
 func (b *Bot) addTraces(ctx context.Context, fresh []checks.Trace) error {
 	lines, look, priority := []string{}, []string{}, news
-	for i, trace := range fresh {
-		if !slices.Contains([]string{checks.TraceUser, checks.TraceUnit, checks.TraceCron}, trace.Kind) {
+	for _, trace := range fresh {
+		if !slices.Contains([]string{checks.TraceUser, checks.TraceUnit, checks.TraceCron, checks.TraceCrontab}, trace.Kind) {
 			priority = urgent
 		}
 		advice := "bot.trace_look_" + trace.Kind
@@ -130,12 +151,15 @@ func (b *Bot) addTraces(ctx context.Context, fresh []checks.Trace) error {
 		if text := b.t(advice, nil); !slices.Contains(look, text) {
 			look = append(look, text)
 		}
-		if i < tracesShown {
-			lines = append(lines, b.t("bot.trace_"+trace.Kind, map[string]string{"name": model.CleanName(trace.Shown())}))
+		// Ten new keys of one user are one line.
+		line := b.t("bot.trace_"+trace.Kind, map[string]string{"name": model.CleanName(trace.Shown())})
+		if slices.Contains(lines, line) {
+			continue
 		}
+		lines = append(lines, line)
 	}
-	if left := len(fresh) - tracesShown; left > 0 {
-		lines = append(lines, b.t("bot.more", map[string]string{"count": number(left)}))
+	if left := len(lines) - tracesShown; left > 0 {
+		lines = append(lines[:tracesShown], b.t("bot.more", map[string]string{"count": number(left)}))
 	}
 	text := strings.Join([]string{b.t("bot.traces", map[string]string{"server": b.Config.ServerName}), strings.Join(lines, "\n"),
 		b.t("bot.traces_ask", nil) + "\n" + strings.Join(look, "\n")}, "\n\n")

@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Yescrypt/serverqalqon/internal/model"
 )
 
 // The kinds of traces.
@@ -23,7 +25,18 @@ const (
 	TraceUser    = "user"
 	TraceUnit    = "unit" // a systemd service or timer
 	TraceCron    = "cron"
+
+	// Only root can read these, so they come from the collector.
+	TraceKey     = model.AccessSSHKey
+	TraceSudoers = model.AccessSudoers
+	TraceCrontab = model.AccessCrontab
 )
+
+// LocalKinds are the ones that everybody can read.
+var LocalKinds = []string{TraceRoot, TracePreload, TraceAdmin, TraceUser, TraceUnit, TraceCron}
+
+// AccessKinds are those of the collector.
+var AccessKinds = []string{TraceKey, TraceSudoers, TraceCrontab}
 
 // maxTraces: a strange system must not fill the database.
 const maxTraces = 5000
@@ -31,6 +44,7 @@ const maxTraces = 5000
 // Trace is one of them.
 type Trace struct {
 	Kind, Name string // the name of a user, or a path
+	Mark       string // changes with the content, when that matters
 }
 
 // Shown is the name for a message. One with a hidden character must not look
@@ -43,7 +57,12 @@ func (t Trace) Shown() string {
 }
 
 // Key is how it is remembered. It is not for showing.
-func (t Trace) Key() string { return t.Kind + " " + t.Name }
+func (t Trace) Key() string {
+	if t.Mark == "" {
+		return t.Kind + " " + t.Name
+	}
+	return t.Kind + " " + t.Name + "\n" + t.Mark
+}
 
 // adminGroups can become root, those of containers by mounting the whole disk.
 var adminGroups = []string{"sudo", "admin", "wheel", "root", "docker", "lxd", "incus-admin", "disk"}
@@ -67,7 +86,7 @@ func (m machine) readTraces() (all []Trace, blind []string, err error) {
 	case err != nil:
 		blind = append(blind, TracePreload)
 	case len(bytes.TrimSpace(preload)) > 0:
-		all = append(all, Trace{TracePreload, "/etc/ld.so.preload"})
+		all = append(all, Trace{Kind: TracePreload, Name: "/etc/ld.so.preload"})
 	}
 	for _, folder := range traceFolders {
 		names, err := m.startFiles(folder.kind, folder.path)
@@ -75,7 +94,7 @@ func (m machine) readTraces() (all []Trace, blind []string, err error) {
 			blind = append(blind, folder.kind)
 		}
 		for _, name := range names {
-			all = append(all, Trace{folder.kind, "/" + folder.path + "/" + name})
+			all = append(all, Trace{Kind: folder.kind, Name: "/" + folder.path + "/" + name})
 		}
 	}
 	if len(all) > maxTraces {
@@ -150,16 +169,16 @@ func (m machine) readAccounts() (all []Trace, blind []string, err error) {
 			continue
 		}
 		if uid == 0 {
-			all = append(all, Trace{TraceRoot, name})
+			all = append(all, Trace{Kind: TraceRoot, Name: name})
 			continue
 		}
 		canLogin := !slices.Contains([]string{"nologin", "false", "sync"}, filepath.Base(fields[6]))
 		if admins[name] || canLogin && adminIDs[fields[3]] {
-			all = append(all, Trace{TraceAdmin, name})
+			all = append(all, Trace{Kind: TraceAdmin, Name: name})
 		}
 		// Packages make system users of their own, below 1000.
 		if canLogin && uid >= 1000 && uid != 65534 {
-			all = append(all, Trace{TraceUser, name})
+			all = append(all, Trace{Kind: TraceUser, Name: name})
 		}
 	}
 	if !root { // half a file would make everybody look new later

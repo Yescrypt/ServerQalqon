@@ -168,7 +168,7 @@ func TestServerOperationsAreTheKnownOnes(t *testing.T) {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	want := []string{"containers", "logins", "ports", "projects", "services", "ssh_config"}
+	want := []string{"access", "containers", "logins", "ports", "projects", "services", "ssh_config"}
 	if !slices.Equal(names, want) {
 		t.Errorf("operations %v, want %v", names, want)
 	}

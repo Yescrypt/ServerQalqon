@@ -16,6 +16,11 @@ const (
 	ecosystemNPM       = "npm"
 	ecosystemPackagist = "Packagist"
 	ecosystemPyPI      = "PyPI"
+	ecosystemGo        = "Go"
+	ecosystemRubyGems  = "RubyGems"
+	ecosystemWPCore    = "WordPress:Core"
+	ecosystemWPPlugin  = "WordPress:Plugin"
+	ecosystemWPTheme   = "WordPress:Theme"
 )
 
 // maxPackages is far above real projects (a big one has about 3000). Without
@@ -27,10 +32,16 @@ const maxNameLength = 214 // npm's own limit, the others have shorter names
 // A name or version that does not match is dropped: these texts go to the bot,
 // into messages and to OSV, and the file they come from may be hostile.
 var (
-	namePatterns = map[string]*regexp.Regexp{
+	wordPressSlug = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+	namePatterns  = map[string]*regexp.Regexp{
 		ecosystemNPM:       regexp.MustCompile(`^(@[A-Za-z0-9~_-][A-Za-z0-9~._-]*/)?[A-Za-z0-9~_-][A-Za-z0-9~._-]*$`),
 		ecosystemPackagist: regexp.MustCompile(`^[a-z0-9]([_.-]*[a-z0-9]+)*/[a-z0-9]([_.-]*[a-z0-9]+)*$`),
 		ecosystemPyPI:      regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`), // after normalizing
+		ecosystemGo:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9~._-]*(/[A-Za-z0-9~_.-]+)*$`),
+		ecosystemRubyGems:  regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`),
+		ecosystemWPCore:    wordPressSlug,
+		ecosystemWPPlugin:  wordPressSlug,
+		ecosystemWPTheme:   wordPressSlug,
 	}
 	// The slash is for Composer branches such as "dev-feature/login".
 	versionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_~!/-]{0,99}$`)

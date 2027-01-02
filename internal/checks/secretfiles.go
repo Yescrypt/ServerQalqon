@@ -39,6 +39,8 @@ const (
 	ReasonSecretGit    = "secret_git"
 	ReasonSecretBackup = "secret_backup"
 	ReasonSecretInside = "secret_inside" // still red: a proxy may bring visitors there
+	// Yellow: the web server lets in only some addresses, and we are one.
+	ReasonSecretLimited = "secret_limited"
 )
 
 // secretFile is one path that must not be public. The path alone proves
@@ -98,7 +100,7 @@ type secretCheck struct {
 	server      assess.Server // containers, which can have sites too
 }
 
-// SecretFiles asks the Nginx of this server for files that nobody should get,
+// SecretFiles asks Nginx, Apache and Caddy of this server for files that nobody should get,
 // such as /.env. All requests stay on this server. What the files contain is
 // looked at once and then forgotten: it is in no finding, note, log or error.
 func SecretFiles(server assess.Server) Check { return newSecretCheck(server).check() }
@@ -137,7 +139,8 @@ func (c secretCheck) run(ctx context.Context) (Result, error) {
 	// A site that is not here any more may have moved to another web server,
 	// which we cannot ask. Then its file may still be open.
 	moved := len(result.Notes) > 0 || !c.server.NetworkRead
-	if !c.hasAny("etc/nginx/nginx.conf", "usr/sbin/nginx", "usr/local/nginx", "usr/local/openresty") {
+	config, problems, installed := c.webServers()
+	if !installed {
 		result.Covers = func(model.Finding) bool { return !moved }
 		return result, nil
 	}
@@ -145,11 +148,7 @@ func (c secretCheck) run(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	config := readNginx(c.root)
-	if config.problem != "" {
-		result.Notes = append(result.Notes, assess.Note{Code: "nginx_unreadable",
-			Params: map[string]string{"file": model.CleanName(config.problem)}})
-	}
+	result.Notes = append(result.Notes, problems...)
 	scan := secretScan{secretCheck: c, local: local, config: config, result: &result, unchecked: map[string]bool{}}
 	scan.all(ctx)
 	complete := config.problem == "" && config.dropped == 0
@@ -161,19 +160,52 @@ func (c secretCheck) run(ctx context.Context) (Result, error) {
 	return result, ctx.Err()
 }
 
-// otherServers names the web servers whose sites this check does not know. The
+// webServer is one that we can read. The files tell that it is installed. The
 // main file is looked for and not the folder: Debian packages such as
 // javascript-common make /etc/apache2 without any Apache.
+type webServer struct {
+	note  string // when its configuration was not understood completely
+	files []string
+	read  func(root string) nginxConfig
+}
+
+var readableServers = []webServer{
+	{"nginx_unreadable", []string{"etc/nginx/nginx.conf", "usr/sbin/nginx", "usr/local/nginx", "usr/local/openresty"}, readNginx},
+	{"apache_unreadable", []string{apacheDebian, apacheRedHat, "usr/sbin/apache2", "usr/sbin/httpd"}, readApache},
+	{"caddy_unreadable", []string{caddyFile, caddyJSON, "usr/bin/caddy", "usr/local/bin/caddy"}, readCaddy},
+}
+
+// webServers puts the sites of all web servers of this server into one list.
+// Where two claim an address, only one of them can have it: the first is taken.
+func (c secretCheck) webServers() (all nginxConfig, problems []assess.Note, installed bool) {
+	all.defaults = map[netip.AddrPort]*nginxServer{}
+	for _, web := range readableServers {
+		if !c.hasAny(web.files...) {
+			continue
+		}
+		installed = true
+		config := web.read(c.root)
+		all.servers = append(all.servers, config.servers...)
+		all.dropped += config.dropped
+		for address, server := range config.defaults {
+			if all.defaults[address] == nil {
+				all.defaults[address] = server
+			}
+		}
+		if config.problem != "" {
+			all.problem = config.problem
+			problems = append(problems, assess.Note{Code: web.note,
+				Params: map[string]string{"file": model.CleanName(config.problem)}})
+		}
+	}
+	return all, problems, installed
+}
+
+// otherServers names the web servers whose sites this check does not know.
 func (c secretCheck) otherServers() []assess.Note {
 	notes := []assess.Note{}
 	add := func(name string) {
 		notes = append(notes, assess.Note{Code: "secret_other_server", Params: map[string]string{"name": name}})
-	}
-	if c.hasAny("etc/apache2/apache2.conf", "etc/httpd/conf/httpd.conf", "usr/sbin/apache2", "usr/sbin/httpd") {
-		add("Apache")
-	}
-	if c.hasAny("etc/caddy/Caddyfile", "usr/bin/caddy", "usr/local/bin/caddy") {
-		add("Caddy")
 	}
 	for _, container := range c.server.Containers {
 		if container.State == "running" && container.Versions["NGINX_VERSION"] != "" {
@@ -196,6 +228,8 @@ type secretSite struct {
 	target netip.AddrPort
 	tls    bool
 	inside bool // it listens only for this server or a private network
+	// limited: the web server lets in only some addresses.
+	limited bool
 }
 
 // secretDomain is one name with all server blocks that have it.
@@ -359,7 +393,7 @@ func (s *secretScan) bestSite(server *nginxServer, listens []nginxListen) (best 
 		}
 		target, ok := s.target(listen.address)
 		if ok && (!found || listen.tls && !best.tls) {
-			best, found = secretSite{target, listen.tls, inside}, true
+			best, found = secretSite{target, listen.tls, inside, server.limited}, true
 		}
 	}
 	return best, found
@@ -416,6 +450,7 @@ func (s *secretScan) askDomain(ctx context.Context, domain *secretDomain) {
 		}
 	}
 	found := map[string]bool{}
+	limited := sites[0].limited
 	allAnswered := true
 	for _, file := range secretFiles {
 		answer, ok := s.ask(ctx, sites[0], domain.name, file.path)
@@ -430,6 +465,8 @@ func (s *secretScan) askDomain(ctx context.Context, domain *secretDomain) {
 	} else if len(others) > 0 {
 		answer, _ := s.ask(ctx, others[0], domain.name, secretFiles[0].path)
 		found[secretFiles[0].path] = found[secretFiles[0].path] || answer.has(secretFiles[0])
+		// The other block may give what the first one keeps for some.
+		limited = limited && (others[0].limited || answer.toHTTPS)
 		if !answer.toHTTPS || len(others) > 1 {
 			s.note("secret_partly_checked", domain.name)
 		}
@@ -437,7 +474,10 @@ func (s *secretScan) askDomain(ctx context.Context, domain *secretDomain) {
 	for _, file := range secretFiles {
 		if found[file.path] {
 			f := finding(KindSecretFile, model.Red, domain.name+file.path, file.reason)
-			if !slices.ContainsFunc(domain.sites, func(site secretSite) bool { return !site.inside }) {
+			if limited {
+				f.Severity = model.Yellow
+				f.Reasons = append(f.Reasons, ReasonSecretLimited)
+			} else if !slices.ContainsFunc(domain.sites, func(site secretSite) bool { return !site.inside }) {
 				f.Reasons = append(f.Reasons, ReasonSecretInside)
 			}
 			s.result.Findings = append(s.result.Findings, f)

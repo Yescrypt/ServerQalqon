@@ -104,7 +104,9 @@ func TestClientGetsWhatTheServerSends(t *testing.T) {
 	unchecked := []model.Unchecked{{Path: "/srv/x"}, {Container: model.EveryContainer, Path: "/"}}
 	logins := model.Logins{Accepted: []model.Login{{At: time.Unix(1, 0).UTC(), User: "root", IP: "192.0.2.1", Method: "password"}},
 		Failed: []model.FailedLogins{{IP: "192.0.2.2", Count: 3, Last: time.Unix(2, 0).UTC()}}}
+	access := model.Access{Items: []model.AccessItem{{Kind: model.AccessSSHKey, Name: "root", Mark: "SHA256:x"}}}
 	socket := collector.StartServer(t, map[string]collector.Operation{
+		collector.OpAccess:     returns(access, collector.WarnAccessKeys),
 		collector.OpProjects:   returns(collector.ProjectsAnswer(projects, unchecked), "one warning"),
 		collector.OpPorts:      returns(ports, "one warning"),
 		collector.OpSSHConfig:  returns(sshConfig),
@@ -126,6 +128,9 @@ func TestClientGetsWhatTheServerSends(t *testing.T) {
 	expect(t, gotServices, services, err)
 	gotLogins, _, err := collectclient.Logins(ctx, socket)
 	expect(t, gotLogins, logins, err)
+	gotAccess, warnings, err := collectclient.Access(ctx, socket)
+	expect(t, gotAccess, access, err)
+	expect(t, warnings, []string{collector.WarnAccessKeys}, nil)
 	gotProjects, gotUnchecked, warnings, err := collectclient.Projects(ctx, socket)
 	expect(t, gotProjects, projects, err)
 	expect(t, gotUnchecked, unchecked, nil)

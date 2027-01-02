@@ -1,6 +1,7 @@
 package collector
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,12 +23,13 @@ import (
 // projectTestHost is a fake server: a /proc whose PID 1 has its root in a
 // temporary folder, a config.toml and a Docker socket.
 type projectTestHost struct {
-	t          *testing.T
-	proc, root string
-	config     string
-	docker     string
-	containers map[string]string // answers of Docker by id
-	unchecked  []string          // of the last read, as "container:path"
+	t                   *testing.T
+	proc, root          string
+	config              string
+	docker              string
+	podman, userRuntime string
+	containers          map[string]string // answers of Docker by id
+	unchecked           []string          // of the last read, as "container:path"
 }
 
 var projectTestID = strings.Repeat("c", 64)
@@ -111,9 +113,15 @@ func projectTestContainerProcess(pid int, id string) procTestProcess {
 		cgroup: "/system.slice/docker-" + id + ".scope"}
 }
 
+// engines: no Podman, unless the test sets one.
+func (h *projectTestHost) engines() containerEngines {
+	none := filepath.Join(h.root, "none")
+	return containerEngines{h.docker, cmp.Or(h.podman, none), none, cmp.Or(h.userRuntime, none)}
+}
+
 func (h *projectTestHost) read() ([]model.Project, []string) {
 	h.t.Helper()
-	projects, unchecked, warnings, err := readProjects(h.t.Context(), h.proc, h.config, h.docker)
+	projects, unchecked, warnings, err := readProjects(h.t.Context(), h.proc, h.config, h.engines())
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -971,5 +979,78 @@ func TestMarkerOfAStranger(t *testing.T) {
 	procTestFile(t, filepath.Join(own, filepath.Base(file.Name())), "")
 	if !check(own) {
 		t.Error("the file of the owner does not count")
+	}
+}
+
+// A folder of the host is the same project with and without its container.
+func TestProjectsBindMountKeepsItsID(t *testing.T) {
+	second := strings.Repeat("d", 64)
+	h := projectTestNew(t, projectTestContainerProcess(50, projectTestID), projectTestContainerProcess(51, second))
+	h.project("/srv/shop")
+	h.project("/srv/other")
+	app := filepath.Join(h.container(projectTestID, "shop", "/app", 50), "app")
+	projectTestNode(t, app)
+	h.mounts(50, "11 10 8:1 /srv/shop /app rw - ext4 /dev/sda1 rw\n")
+	projectTestNode(t, filepath.Join(h.container(second, "image", "/srv/shop", 51), "srv/shop")) // the same path inside an image
+	ids := func() map[string]string {
+		t.Helper()
+		all := map[string]string{}
+		projects, _ := h.read()
+		for _, p := range projects {
+			if all[p.ID] != "" {
+				t.Errorf("two projects have one ID: %+v", p)
+			}
+			all[p.ID] = p.ContainerID + p.Path
+		}
+		return all
+	}
+	shop, other := projectID("host", "", "/srv/shop", "node"), projectID("host", "", "/srv/other", "node")
+	image := projectID("docker", "image", "/srv/shop", "node")
+	running := ids()
+	if len(running) != 3 || running[shop] != projectTestID+"/app" || running[other] != "/srv/other" || running[image] != second+"/srv/shop" {
+		t.Errorf("running: %v", running)
+	}
+
+	// Other packages in the container: two projects, and the host keeps its ID.
+	lock := filepath.Join(app, "node_modules/.package-lock.json")
+	procTestFile(t, lock, `{"lockfileVersion":3,"packages":{"node_modules/dep":{"version":"2.0.0"}}}`)
+	if both := ids(); len(both) != 4 || both[shop] != "/srv/shop" || both[projectID("docker", "shop", "/app", "node")] == "" {
+		t.Errorf("other packages: %v", both)
+	}
+
+	h.containers[projectTestID] = `{"Name":"/shop","State":{"Status":"exited","Pid":0}}`
+	if stopped := ids(); len(stopped) != 3 || stopped[shop] != "/srv/shop" || stopped[image] == "" {
+		t.Errorf("stopped: %v", stopped)
+	}
+}
+
+func TestProjectsPodman(t *testing.T) {
+	second := strings.Repeat("d", 64)
+	pod := projectTestContainerProcess(51, second)
+	pod.cgroup = "/machine.slice/libpod-" + second + ".scope/container"
+	h := projectTestNew(t, projectTestContainerProcess(50, projectTestID), pod)
+	projectTestNode(t, filepath.Join(h.container(projectTestID, "web", "/app", 50), "app"))
+	projectTestNode(t, filepath.Join(h.container(second, "web", "/app", 51), "app"))
+	h.podman = dockerTestServer(t, map[string]string{"/containers/json?all=1": `[{"Id":"` + second + `"}]`, "/containers/" + second + "/json": h.containers[second]})
+	delete(h.containers, second)
+	projects, warnings := h.missed()
+	if len(projects) != 2 || len(warnings) != 0 || projects[0].ID != projectID("docker", "web", "/app", "node") || projects[1].ID != projectID("podman", "web", "/app", "node") {
+		t.Errorf("%+v %q", projects, warnings)
+	}
+
+	h.userRuntime = t.TempDir()
+	procTestFile(t, filepath.Join(h.userRuntime, "0/libpod/x"), "") // root has the other one
+	procTestFile(t, filepath.Join(h.userRuntime, "1000/bus"), "")
+	if _, warnings := h.missed(); len(warnings) != 0 {
+		t.Errorf("no rootless Podman: %q", warnings)
+	}
+	procTestFile(t, filepath.Join(h.userRuntime, "1000/libpod/tmp/pause.pid"), "")
+	if _, warnings := h.missed(); !slices.Equal(warnings, []string{WarnPodmanRootless}) {
+		t.Errorf("rootless: %q", warnings)
+	}
+	h.userRuntime, h.podman = "", filepath.Join(t.TempDir(), "gone.sock")
+	procTestFile(t, filepath.Join(h.root, "none"), "") // the program is there, its socket is not
+	if _, warnings := h.missed("*:/"); !slices.Contains(warnings, WarnPodmanNotRunning) {
+		t.Errorf("without a socket: %q", warnings)
 	}
 }

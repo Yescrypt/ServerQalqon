@@ -186,12 +186,45 @@ type SSHConfig struct {
 	PubkeyAuthentication         string `json:"pubkey_authentication"`
 	// HasMatch: a Match block may change these values for some users.
 	HasMatch bool `json:"has_match"`
+	// MatchUsers are the users for whom a Match block does change them, when
+	// they come from an unknown address.
+	MatchUsers []SSHMatchUser `json:"match_users,omitempty"`
 	// ReloadPending: the files are newer than the running sshd, which may
 	// still use the old values. A problem is not solved until this is false.
 	ReloadPending bool `json:"reload_pending"`
 }
 
-// Logins is what sshd wrote about the last days.
+// SSHMatchUser has the settings of one user, with the values of SSHConfig.
+type SSHMatchUser struct {
+	User                         string `json:"user"`
+	PasswordAuthentication       string `json:"password_authentication"`
+	KbdInteractiveAuthentication string `json:"kbd_interactive_authentication"`
+	PermitRootLogin              string `json:"permit_root_login"`
+	PermitEmptyPasswords         string `json:"permit_empty_passwords"`
+}
+
+// The values of AccessItem.Kind.
+const (
+	AccessSSHKey  = "sshkey"
+	AccessSudoers = "sudoers"
+	AccessCrontab = "crontab"
+)
+
+// Access is what lets somebody in again, or makes him root.
+type Access struct {
+	Items []AccessItem `json:"items"`
+}
+
+// AccessItem is one key of an account, one file of sudo or one crontab. Its
+// content is left out: Mark only tells whether it is still the same.
+type AccessItem struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"` // the account, or the path of a sudoers file
+	Mark string `json:"mark"` // "SHA256:..." as ssh-keygen shows it, or a part of a hash
+}
+
+// Logins is what was written about the logins of the last days, and the
+// programs that run now and look like those of an intruder.
 type Logins struct {
 	Accepted []Login        `json:"accepted"` // the newest first
 	Failed   []FailedLogins `json:"failed"`   // the most active first
@@ -200,6 +233,22 @@ type Logins struct {
 	Guesses  int           `json:"guesses"`
 	Guessers int           `json:"guessers"`
 	Shells   []RemoteShell `json:"shells"`
+	Suspects []Suspect     `json:"suspects"`
+}
+
+// The values of Suspect.Kind.
+const (
+	SuspectTmp      = "tmp"      // a program in a folder for temporary files, or only in memory
+	SuspectWebShell = "webshell" // a shell that a web server started and that stays
+)
+
+// Suspect is a program that seldom runs on a healthy server.
+type Suspect struct {
+	Kind    string `json:"kind"`
+	User    string `json:"user"`
+	Unit    string `json:"unit"`
+	Process string `json:"process"` // the name of its file, without the folder
+	PID     int    `json:"pid"`
 }
 
 // RemoteShell is a shell that somebody outside types into, past sshd. The
@@ -212,6 +261,7 @@ type RemoteShell struct {
 	IP      string `json:"ip"`
 	Port    int    `json:"port"`    // of this server when Inbound, else of the other side
 	Inbound bool   `json:"inbound"` // through a port that still listens
+	Via     string `json:"via"`     // the program that holds the connection, such as "socat", or empty
 }
 
 // Network is the /64 of an IPv6 address, because one customer has a whole one,
@@ -234,12 +284,12 @@ func Outside(ip netip.Addr) bool {
 	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !carrierNAT.Contains(ip)
 }
 
-// Login is one successful login with SSH.
+// Login is one successful login with SSH or at the console.
 type Login struct {
 	At     time.Time `json:"at"`
 	User   string    `json:"user"`   // empty when the line was not understood
-	IP     string    `json:"ip"`     // the same
-	Method string    `json:"method"` // "password", "publickey", ...
+	IP     string    `json:"ip"`     // the same, and at the console
+	Method string    `json:"method"` // "password", "publickey", ..., "console"
 	// Unverified: the kernel could not say any more which program wrote it.
 	Unverified bool `json:"unverified"`
 }
@@ -255,9 +305,10 @@ type FailedLogins struct {
 	Last      time.Time `json:"last"`
 }
 
-// Container is one Docker container.
+// Container is one container of Docker or of the Podman of root.
 type Container struct {
 	ID         string            `json:"id"`
+	Podman     bool              `json:"podman,omitempty"`
 	Name       string            `json:"name"`
 	Image      string            `json:"image"`
 	State      string            `json:"state"` // "running", "exited", ...

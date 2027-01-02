@@ -46,6 +46,9 @@ type nginxServer struct {
 	ssl       string // of the old "ssl on|off": "on", "off" or "" when not given
 	closes    bool   // "return 444": it closes every connection and gives no file
 	rejectTLS bool   // "ssl_reject_handshake on": the same, but for TLS only
+	limited   bool   // only some addresses get the secret files, see access.go
+	access    nginxRules
+	locations []*nginxLocation
 }
 
 // nginxConfig is what the check needs from the configuration.
@@ -61,11 +64,18 @@ type nginxConfig struct {
 type nginxReader struct {
 	root   string // "/" except in tests
 	config nginxConfig
-	ssl    string          // "ssl on" for all of http
-	path   string          // the file that is read now
-	open   map[string]bool // files we are inside of, to stop an include loop
-	files  int
-	size   int
+	ssl    string     // "ssl on" for all of http
+	access nginxRules // "allow" and "deny" for all of http
+	// "satisfy any" with "auth_request" can let in anybody.
+	satisfyAny, authRequest bool
+	// Includes in locations are counted apart, so that they cannot use up the
+	// limits that the names and addresses of the sites need.
+	inLocation                       bool
+	sideFiles, sideSize, sideLookups int
+	path                             string          // the file that is read now
+	open                             map[string]bool // files we are inside of, to stop an include loop
+	files                            int
+	size                             int
 
 	// One site owner could write includes that match nothing, or millions of
 	// names, to keep the whole scan busy.
@@ -76,15 +86,27 @@ type nginxReader struct {
 // nginxScope tells which block we are in. The same directive can mean something
 // else in another block: "stream" also has "server" blocks, without HTTP.
 type nginxScope struct {
-	kind   string // "main", "http", "server" or "other"
-	server *nginxServer
+	kind     string // "main", "http", "server", "location" or "other"
+	server   *nginxServer
+	location *nginxLocation
 }
 
 func readNginx(root string) nginxConfig {
 	r := nginxReader{root: root, open: map[string]bool{}}
 	r.readFile(nginxFolder+"/nginx.conf", nginxScope{kind: "main"}, 0)
 	r.finish()
+	r.applyAccess()
 	return r.config
+}
+
+// applyAccess runs last: rules of outside may be written after a block.
+func (r *nginxReader) applyAccess() {
+	if r.satisfyAny && r.authRequest {
+		return
+	}
+	for _, server := range r.config.servers {
+		server.limited = server.limits(r.access)
+	}
 }
 
 // finish applies what is known only after the last file was read.
@@ -212,7 +234,7 @@ func (r *nginxReader) readBlock(text *nginxText, scope nginxScope, depth int, wh
 		if kind == ';' {
 			r.directive(words[0], words[1:], scope, depth)
 		} else {
-			err = r.child(text, words[0], scope, depth)
+			err = r.child(text, words, scope, depth)
 		}
 		if err != nil {
 			return err
@@ -222,8 +244,8 @@ func (r *nginxReader) readBlock(text *nginxText, scope nginxScope, depth int, wh
 }
 
 // child reads the block that starts after "name ... {".
-func (r *nginxReader) child(text *nginxText, name string, scope nginxScope, depth int) error {
-	inside := nginxScope{kind: "other"}
+func (r *nginxReader) child(text *nginxText, words []string, scope nginxScope, depth int) error {
+	name, inside := words[0], nginxScope{kind: "other"}
 	switch {
 	case strings.HasSuffix(name, "_by_lua_block"):
 		return text.skipLua()
@@ -236,19 +258,27 @@ func (r *nginxReader) child(text *nginxText, name string, scope nginxScope, dept
 		} else {
 			r.config.dropped++
 		}
+	case (scope.kind == "server" || scope.kind == "location") && name == "location":
+		if r.entries++; r.entries <= maxNginxEntries {
+			inside = nginxScope{kind: "location", server: scope.server, location: newLocation(words[1:], scope.location)}
+			scope.server.locations = append(scope.server.locations, inside.location)
+		} else {
+			r.fail(r.path)
+		}
 	}
 	return r.readBlock(text, inside, depth+1, false)
 }
 
 func (r *nginxReader) directive(name string, args []string, scope nginxScope, depth int) {
-	// Nothing inside "location", "stream" and so on can change a server block.
+	// Nothing inside "if", "stream" and so on can change a server block.
 	if scope.kind == "other" || len(args) == 0 {
 		return
 	}
 	if name == "include" {
-		for _, path := range r.expand(args[0]) {
-			r.readFile(path, scope, depth+1)
-		}
+		r.include(args[0], scope, depth)
+		return
+	}
+	if r.accessDirective(name, args, scope) {
 		return
 	}
 	if scope.kind == "http" && name == "ssl" {
@@ -278,6 +308,55 @@ func (r *nginxReader) directive(name string, args []string, scope nginxScope, de
 	case "ssl_reject_handshake":
 		scope.server.rejectTLS = args[0] == "on"
 	}
+}
+
+// include inside a location is read only for its access rules. What cannot be
+// read there makes the location open, not the configuration unreadable.
+func (r *nginxReader) include(pattern string, scope nginxScope, depth int) {
+	if scope.kind == "location" && !r.inLocation {
+		r.swapCounts()
+		defer r.swapCounts()
+	}
+	before := r.config.problem
+	r.config.problem = ""
+	for _, path := range r.expand(pattern) {
+		r.readFile(path, scope, depth+1)
+	}
+	if scope.kind == "location" && r.config.problem != "" {
+		scope.location.rules = nginxRules{given: true}
+		r.config.problem = ""
+	}
+	if before != "" || r.config.problem == "" {
+		r.config.problem = before
+	}
+}
+
+func (r *nginxReader) swapCounts() {
+	r.inLocation = !r.inLocation
+	r.files, r.sideFiles = r.sideFiles, r.files
+	r.size, r.sideSize = r.sideSize, r.size
+	r.lookups, r.sideLookups = r.sideLookups, r.lookups
+}
+
+func (r *nginxReader) accessDirective(name string, args []string, scope nginxScope) bool {
+	switch name {
+	case "satisfy":
+		r.satisfyAny = r.satisfyAny || args[0] == "any"
+	case "auth_request":
+		r.authRequest = r.authRequest || args[0] != "off"
+	case "allow", "deny":
+		switch scope.kind {
+		case "http":
+			r.access.add(name, args[0])
+		case "server":
+			scope.server.access.add(name, args[0])
+		case "location":
+			scope.location.rules.add(name, args[0])
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 func (s *nginxServer) addListen(args []string) error {

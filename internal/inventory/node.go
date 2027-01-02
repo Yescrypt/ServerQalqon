@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -273,17 +274,26 @@ func (s *nodeScan) pnpmFolders() (time.Time, error) {
 	} else if err != nil {
 		return time.Time{}, err
 	}
+	installed := s.pnpmInstalled()
+	leftovers := 0
 	for _, entry := range names {
 		if s.ctx.Err() != nil {
 			break
 		}
 		name, version, ok := splitPnpmFolder(entry)
+		if ok && installed != nil && !installed[packageKey{name, version}] {
+			leftovers++
+			continue
+		}
 		if !ok && entry != "node_modules" && entry != "lock.yaml" && !strings.Contains(entry, "file+") && !strings.Contains(entry, "link+") {
 			s.outside++
 		}
 		if ok && !s.add(name, version, false) {
 			break
 		}
+	}
+	if leftovers > 0 {
+		s.notes = append(s.notes, fmt.Sprintf("node: %d old packages that pnpm no longer uses are left out", leftovers))
 	}
 	if len(s.set.packages) == 0 {
 		return time.Time{}, errNoSource
@@ -304,6 +314,40 @@ func (s *nodeScan) pnpmFolders() (time.Time, error) {
 		}
 	}
 	return changed, nil
+}
+
+// pnpmInstalled reads what pnpm says is installed now. Folders of old versions
+// stay in .pnpm for days, and would be reported as still installed. It returns
+// nil when the list cannot be relied on: then every folder counts.
+func (s *nodeScan) pnpmInstalled() map[packageKey]bool {
+	content, _, err := readFile(s.dir, "node_modules/.pnpm/lock.yaml")
+	if err != nil {
+		return nil
+	}
+	lock := &nodeScan{ctx: s.ctx, dir: s.dir, set: newPackageSet(ecosystemNPM)}
+	// Since version 9 "snapshots" follows the packages: without it the file is cut off.
+	cut := bytes.Contains(content, []byte("lockfileVersion: '9.")) && !bytes.Contains(content, []byte("\nsnapshots:"))
+	if cut || parsePnpmLock(lock, content) != nil || lock.set.full || lock.set.skipped > 0 || len(lock.set.packages) == 0 {
+		return nil
+	}
+	// Whatever is visible in node_modules is surely used, so the list must name it.
+	fits := s.foldersFit(func(name, _ string, link bool) bool {
+		target, err := s.dir.Readlink("node_modules/" + name)
+		if !link || err != nil || !strings.Contains(target, ".pnpm/") {
+			return true // a local package, or not from pnpm
+		}
+		manifest, err := s.manifest("node_modules/" + name)
+		_, listed := lock.set.packages[packageKey{manifest.Name, manifest.Version}]
+		return err == nil && listed
+	})
+	if !fits || s.ctx.Err() != nil {
+		return nil
+	}
+	installed := map[packageKey]bool{}
+	for key := range lock.set.packages {
+		installed[key] = true
+	}
+	return installed
 }
 
 func splitPnpmFolder(entry string) (name, version string, ok bool) {
