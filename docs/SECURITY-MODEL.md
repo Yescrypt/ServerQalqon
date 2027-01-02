@@ -16,7 +16,7 @@ switch it on: see [Blocking addresses](#blocking-addresses).
 
 | Privilege | Needed for |
 |---|---|
-| UID 0 | `sshd -T`, connecting to `docker.sock` |
+| UID 0 | `sshd -T`, connecting to `docker.sock` and the socket of Podman |
 | `CAP_SYS_PTRACE` | reading `/proc/PID/fd`, `exe`, `maps` and `ns` of other users' processes |
 | `CAP_DAC_READ_SEARCH` | reading files that belong to other users |
 
@@ -27,7 +27,7 @@ It does not get `CAP_DAC_OVERRIDE`, `CAP_SYS_ADMIN`, `CAP_NET_ADMIN` or any othe
 - The socket is `root:serverqalqon`, mode 0660. The collector also asks the kernel who
   connected: only the UID of `serverqalqon` and root are served. Another user who was added
   to the group is cut off.
-- There are six fixed requests and no parameters. The bot cannot name a path, a process
+- There are seven fixed requests and no parameters. The bot cannot name a path, a process
   or a container. A request with any other field is refused.
 - One request runs at a time, four may wait. Time and size are limited. A request that
   hangs in the kernel ends the collector, and systemd starts it again at the next one.
@@ -41,7 +41,7 @@ It does not get `CAP_DAC_OVERRIDE`, `CAP_SYS_ADMIN`, `CAP_NET_ADMIN` or any othe
 
 A project folder may belong to an attacker, and the collector reads it as root. So:
 
-- Nothing from a project is ever run: no `npm`, `composer`, `pip`, `php` or `node`.
+- Nothing from a project is ever run: no `npm`, `composer`, `pip`, `php`, `node`, `go` or `ruby`.
 - Only package names, versions, folder paths, file times and whether the project itself asks
   for a package leave the collector. A name or version with unexpected characters is dropped. File contents never appear in errors or logs.
 - A symlink that leads out of the project is not followed. FIFOs, devices and sockets are
@@ -70,7 +70,8 @@ HTTPS, and follows a redirect only on the same host.
 | Source | What is sent |
 |---|---|
 | OSV | package name, version and ecosystem |
-| npm, PyPI, Packagist | name of the package whose new version is recommended, PyPI also gets that version |
+| npm, PyPI, Packagist, RubyGems, proxy.golang.org | name of the package whose new version is recommended, PyPI also gets that version |
+| api.wordpress.org | the folder names of plugins and themes |
 | EPSS | CVE numbers |
 | CISA KEV, endoflife.date | nothing |
 | RIPEstat (stat.ripe.net) | the address whose button the owner pressed or who is guessing SSH passwords (at most 3 a day), never one of an inside network |
@@ -78,7 +79,9 @@ HTTPS, and follows a redirect only on the same host.
 | GitHub (releases of ServerQalqon, once a day) | nothing; `new_version = false` turns it off |
 
 Names that match `private_scopes`, and versions that are not plain versions (they can hold a git
-address), are never sent. Such packages are reported as not checked.
+address), are never sent. Such packages are reported as not checked. A Go module of your own
+(`git.example.com/team/app`) and the folder of a WordPress theme made for you can hold the name of a
+company or a domain: put them into `private_scopes`, too.
 
 Answers are not trusted: their size and number of elements are limited, IDs are checked before they
 go into an address, texts lose their control characters, and a broken or suddenly much shorter list
@@ -107,8 +110,9 @@ the services that need a restart come from the collector.
 - The search for open secret files (`/.env`, `/.git/HEAD` and others) connects only to addresses
   of this server, uses no DNS and follows no redirects. At most 10 requests go to one domain.
   What a file contains is compared with a pattern and forgotten: it is in no finding, log or error.
-- The Nginx settings can be written by the owner of a site, so reading them has limits for
-  files, folders, names and size.
+- The settings of Nginx, Apache and Caddy can be written by the owner of a site, so reading them has
+  limits for files, folders, names and size. A site that lets in only some addresses gets a yellow
+  finding: the server itself may be one of them, so the bot cannot know what a stranger gets.
 - A check that fails is told as "could not be checked" and solves no older finding.
 
 ## The talk in Telegram
@@ -158,9 +162,9 @@ the services that need a restart come from the collector.
 
 ## If the bot is broken into
 
-The attacker **gets**: the bot token, the database, the answers to the six requests
+The attacker **gets**: the bot token, the database, the answers to the seven requests
 (open ports, SSH settings, containers, outdated services, projects with their packages, who logged
-in with SSH and from where), and
+in and from where, whose SSH keys, `sudoers` files and crontabs exist, as fingerprints), and
 outgoing internet access.
 With the token they can read what you write to the bot, hide alerts, or send you a fake
 message with a harmful command. **Read a command before you run it as root.**
@@ -188,7 +192,8 @@ contain it. Measured in a VM with a shell in the same sandbox:
 
 This is why the collector is small, takes no parameters, never opens a file for writing,
 and starts only two other programs, with a full path and fixed arguments:
-`/usr/sbin/sshd -T` and `/usr/bin/journalctl`. When the journal is too long, addresses that were
+`/usr/sbin/sshd -T` and `/usr/bin/journalctl`. With a `Match User` or `Match Group` block `sshd -T` is
+asked again for users of `/etc/passwd`; their names are checked first. When the journal is too long, addresses that were
 read from it and checked are added to the arguments of `journalctl`.
 
 ## Logins and shells
@@ -224,14 +229,28 @@ an address outside. `logins = false` under `[checks]` turns both off.
   nobody came.
 - An address of the server's own network cards is shown as "this server itself".
 
-## New users, services and cron files
+## Programs that should not run
+
+- A program that runs from `/tmp`, `/var/tmp`, `/dev/shm` or only from memory, and a shell that a
+  web server has started and that stays for 2 minutes, are told. They must be there in two looks. A
+  web shell that runs one command and ends, and a program in another folder, are not seen.
+- PHP that runs as a program of a panel, or a web server under an unusual service name, is not
+  known as a web server.
+- Each user of each service has a limit of 5 such programs a day. The same program is told again
+  after 30 days, a shell of the web server after one day.
+
+## New users, services, keys and cron files
 
 Every two minutes the bot reads `/etc/passwd`, `/etc/group`, `/etc/ld.so.preload`,
-`/etc/systemd/system` and `/etc/cron.*`, which everybody may read, so the collector has no part in
-it. What was there at the first look is known. `logins = false` turns this off, too.
+`/etc/systemd/system` and `/etc/cron.*`, which everybody may read. SSH keys, `sudoers` files and the
+crontabs of users come from the collector, which sends the name and a hash, never the content. What was there at the first look is known. `logins = false` turns this off, too.
 
-- Not seen: SSH keys, `sudoers` files and the crontabs of users (only root may read them), changes
-  inside a known file, users of LDAP, system users below 1000 without admin rights, and links.
+- A key with other options (`command=`, `from=`) counts as a new one. The message names the user, not
+  the key. Some clouds write the keys of their users again and again, which can cause messages.
+- A key file that is too large to read is told with the name of its user: a key could hide in it.
+- Everybody can change his own keys and crontab, so each user has a limit of 5 messages a day.
+- Not seen: keys from `AuthorizedKeysCommand` or a key file named in a `Match` block, files that
+  `sudoers` includes from other folders, changes inside a known service or cron file, users of LDAP, system users below 1000 without admin rights, and links.
 - A file that belongs to a package is not told. dpkg answers that, and root could lie to it.
 - The path of a new service or cron file is told, also when the file is named like a domain. So is
   the folder of a disk that is nearly full.
@@ -242,8 +261,8 @@ it. What was there at the first look is known. `logins = false` turns this off, 
 
 - Full disks are read with `statfs`. A `/home` on a disk of its own is hidden from the bot by
   systemd and is not checked.
-- Certificates are read by connecting to the sites of Nginx on this server. Those of Apache, Caddy
-  and containers, self-signed ones, and those for another name are not judged. Telegram gets the
+- Certificates are read by connecting to the sites of Nginx, Apache and Caddy on this server. Those
+  of containers, self-signed ones, and those for another name are not judged. Telegram gets the
   date, not the domain.
 
 ## Blocking addresses
@@ -302,17 +321,18 @@ changes stay after blocking is switched off. It reads no files of others and is 
 These cases give a warning or an "unknown" value, never "safe":
 
 - `sshd -T` fails, for example because `/run/sshd` does not exist yet.
-- SSH settings inside `Match` blocks. We only report that such a block exists.
+- SSH settings inside `Match` blocks for addresses or hosts. Those for users and groups are read.
 - The sshd files were changed, but sshd was not reloaded: it may still use the old ones.
 - A process that blocks reading, or too many processes, sockets or open files.
-- Docker is not installed or not running.
-- Projects in stopped containers, in containers of other programs such as Podman, on
-  network disks, and projects without installed packages or a lock file.
+- Docker is not running, or the socket of Podman is not active.
+- Projects in stopped containers, in containers of Podman that do not belong to root, on
+  network disks, Java projects, and projects without installed packages or a lock file.
 
 These cases are silent:
 
-- Logins that do not use OpenSSH: the console, Dropbear, Docker, a hosting panel.
-- A shell that is led through a pipe, a terminal (`pty`), `socat` or a tunnel, one that is
+- Logins with Dropbear, Docker or a hosting panel, and at the console those that the journal does
+  not have (Debian 12 writes only those of root).
+- A shell that is led through a program other than `socat` and `nc`, or an encrypted tunnel, one that is
   connected to an inside address, one with a program file of another name, one that
   uses UDP or holds its connection only on another descriptor than 0, 1 and 2, and one that ended
   between two looks.

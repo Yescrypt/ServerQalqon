@@ -14,13 +14,14 @@ func TestReadWordPress(t *testing.T) {
 		"wp-content/plugins/akismet/class.php":      "<?php\n",
 		"wp-content/plugins/other/main.php":         "<?php\r\n/*\r\nPlugin Name: Other\r\nVersion:  2.0-beta \r\n*/\r\n",
 		"wp-content/plugins/hello.php":              "<?php\n/*\nPlugin Name: Hello Dolly\nVersion: 1.7.2\n*/",
+		"wp-content/plugins/oneline/a.php":          "<?php /* Plugin Name: One\rVersion: 3.1\r*/",
 		"wp-content/plugins/index.php":              "<?php // Silence is golden.",
 		"wp-content/themes/twentyfifteen/style.css": "/*\nTheme Name: Twenty Fifteen\nVersion: 4.0\n*/",
 		"wp-content/themes/index.php":               "<?php",
 	}
 	found := Read(t.Context(), testFolder(t, files))
-	const want = "wordpress@6.8.1 akismet@5.3 hello-dolly@1.7.2 other@2.0-beta twentyfifteen@4.0"
-	if len(found) != 1 || versions(found[0]) != want || found[0].Incomplete() || found[0].Packages[4].Ecosystem != ecosystemWPTheme {
+	const want = "wordpress@6.8.1 akismet@5.3 hello-dolly@1.7.2 oneline@3.1 other@2.0-beta twentyfifteen@4.0"
+	if len(found) != 1 || versions(found[0]) != want || found[0].Incomplete() || found[0].Packages[5].Ecosystem != ecosystemWPTheme {
 		t.Fatalf("%+v", found)
 	}
 	// What cannot be read is told.

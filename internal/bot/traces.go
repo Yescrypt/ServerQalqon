@@ -17,10 +17,11 @@ const (
 	tracesTime  = time.Minute
 	tracesShown = 15
 	tracesAsked = 50 // questions to dpkg in one look
+	tracesADay  = 5  // messages about the keys or the crontab of one user
 )
 
 // startTraces tells about a new user, admin, service or cron file. Only root can
-// make them, so nobody else can fill the chat with that.
+// make them. Keys and crontabs belong to the users, so each has a limit there.
 func (b *Bot) startTraces(ctx context.Context) {
 	if b.state.step != stepDone || !b.Config.Checks.Logins {
 		return
@@ -140,7 +141,32 @@ func (b *Bot) freshTraces(ctx context.Context, all []checks.Trace, known, kinds 
 
 func (b *Bot) addTraces(ctx context.Context, fresh []checks.Trace) error {
 	lines, look, priority := []string{}, []string{}, news
+	told := map[string][]time.Time{}
+	for who, times := range b.plan.TraceTold {
+		if times = slices.DeleteFunc(slices.Clone(times), func(at time.Time) bool { age := b.Now().Sub(at); return age < 0 || age >= day }); len(times) > 0 {
+			told[who] = times
+		}
+	}
+	counted := map[string]bool{}
 	for _, trace := range fresh {
+		name := "bot.trace_" + trace.Kind
+		if trace.Mark == model.AccessUnread {
+			name += "_unread"
+		}
+		if trace.Kind == checks.TraceKey || trace.Kind == checks.TraceCrontab {
+			who := trace.Kind + " " + trace.Name
+			if !counted[who] {
+				counted[who] = true
+				told[who] = append(told[who], b.Now())
+			}
+			if len(told[who]) > tracesADay+1 {
+				told[who] = told[who][:tracesADay+1]
+				continue // the owner knows that there are more
+			}
+			if len(told[who]) == tracesADay+1 {
+				name = "bot.trace_more"
+			}
+		}
 		if !slices.Contains([]string{checks.TraceUser, checks.TraceUnit, checks.TraceCron, checks.TraceCrontab}, trace.Kind) {
 			priority = urgent
 		}
@@ -152,11 +178,15 @@ func (b *Bot) addTraces(ctx context.Context, fresh []checks.Trace) error {
 			look = append(look, text)
 		}
 		// Ten new keys of one user are one line.
-		line := b.t("bot.trace_"+trace.Kind, map[string]string{"name": model.CleanName(trace.Shown())})
+		line := b.t(name, map[string]string{"name": model.CleanName(trace.Shown())})
 		if slices.Contains(lines, line) {
 			continue
 		}
 		lines = append(lines, line)
+	}
+	b.plan.TraceTold = told
+	if len(lines) == 0 {
+		return nil
 	}
 	if left := len(lines) - tracesShown; left > 0 {
 		lines = append(lines[:tracesShown], b.t("bot.more", map[string]string{"count": number(left)}))

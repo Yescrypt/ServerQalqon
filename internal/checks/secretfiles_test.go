@@ -629,6 +629,8 @@ func TestSecretFilesMovedToContainer(t *testing.T) {
 	}{
 		{assess.Server{NetworkRead: true, Containers: []model.Container{{Name: "web", State: "running", Versions: version}}}, "secret_other_server Nginx (web)", false},
 		{assess.Server{NetworkRead: true, Containers: []model.Container{{Name: "old", State: "exited", Versions: version}, {Name: "db", State: "running"}}}, "", true},
+		{assess.Server{NetworkRead: true, Containers: []model.Container{{Name: "proxy", State: "running", Image: "docker.io/library/caddy:2"}}}, "secret_other_server proxy", false},
+		{assess.Server{NetworkRead: true, Containers: []model.Container{{Name: "app", State: "running", Image: "me/app", Ports: []model.PublishedPort{{Proto: "tcp", HostPort: 443}}}}}, "secret_other_server app", false},
 		{assess.Server{}, "", false}, // the containers are not known
 	} {
 		check := testCheck(t, t.TempDir())

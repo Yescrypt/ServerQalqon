@@ -6,6 +6,7 @@ package inventory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"slices"
@@ -28,6 +29,7 @@ type goMod struct {
 	excluded map[goModule]bool
 	minor    int // of the "go" line
 	broken   int // lines that were not understood
+	local    int // modules from a folder of this server
 }
 
 func readGo(ctx context.Context, dir *os.Root) *Found {
@@ -60,6 +62,9 @@ func readGo(ctx context.Context, dir *os.Root) *Found {
 	if !old {
 		markIndirect(found.Packages, direct)
 	}
+	if mod.local > 0 {
+		found.Notes = append(found.Notes, fmt.Sprintf("go: %d modules come from a local folder and are not checked", mod.local))
+	}
 	return found
 }
 
@@ -80,6 +85,7 @@ func (m *goMod) addTo(set *packageSet) (direct map[string]bool, excluded bool) {
 			used.name, used.version = replacement.name, replacement.version
 		}
 		if used.name == "" { // a local folder, not a published module
+			m.local++
 			continue
 		}
 		if !required.indirect {

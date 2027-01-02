@@ -2,7 +2,9 @@ package bot
 
 import (
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Yescrypt/serverqalqon/internal/checks"
 	"github.com/Yescrypt/serverqalqon/internal/model"
@@ -99,6 +101,67 @@ func TestShellBehindARelay(t *testing.T) {
 	w := linked(t, "en")
 	w.server.logins.Shells = []model.RemoteShell{{User: "ann", Process: "bash", PID: 5, IP: "192.0.2.1", Port: 443, Via: "socat"}}
 	if told := w.told(); having(told, "through <code>socat</code>") != 1 {
+		t.Errorf("%q", told)
+	}
+}
+
+// A user can change his own keys and crontab all day.
+func TestOneUserCannotFillTheChat(t *testing.T) {
+	w := linked(t, "en")
+	key := func(name, mark string) checks.Trace {
+		return checks.Trace{Kind: checks.TraceKey, Name: name, Mark: mark}
+	}
+	w.server.access = []checks.Trace{key("guest", "0")}
+	w.told()
+	told := []string{}
+	for i := range 3 * tracesADay {
+		w.server.access = []checks.Trace{key("guest", "new"+number(i))}
+		told = append(told, w.told()...)
+	}
+	if len(told) != tracesADay+1 || having(told, "again and again") != 1 {
+		t.Errorf("%d: %q", len(told), told)
+	}
+	w.server.access = append(w.server.access, key("root", "1"), key("deploy", model.AccessUnread))
+	if told := w.told(); having(told, "log in as <code>root</code>") != 1 || having(told, "SSH keys of <code>deploy</code> is too large") != 1 {
+		t.Errorf("the others: %q", told)
+	}
+	w.now = w.now.Add(day)
+	w.server.access = []checks.Trace{key("guest", "tomorrow")}
+	if told := w.told(); having(told, "log in as <code>guest</code>") != 1 {
+		t.Errorf("the next day: %q", told)
+	}
+}
+
+func TestManySuspects(t *testing.T) {
+	w := linked(t, "en")
+	w.told()
+	for i := range 3 * suspectsADay {
+		w.server.logins.Suspects = append(w.server.logins.Suspects, model.Suspect{Kind: model.SuspectTmp, User: "ann", Process: "x" + number(i), PID: 10 + i})
+	}
+	w.server.logins.Suspects = append(w.server.logins.Suspects, model.Suspect{Kind: model.SuspectWebShell, User: "www-data", Unit: "php.service", Process: "sh", PID: 9})
+	told := append(append(w.told(), w.told()...), w.told()...)
+	if len(told) != 1 || having(told, "started a shell") != 1 || having(told, "Even more such programs") != 1 || strings.Count(told[0], "🟡") != suspectsADay {
+		t.Errorf("%q", told)
+	}
+	// The next break-in through the same site is news again.
+	w.now = w.now.Add(day)
+	w.server.logins.Suspects = []model.Suspect{{Kind: model.SuspectWebShell, User: "www-data", Unit: "php.service", Process: "sh", PID: 99}}
+	if told := append(w.told(), w.told()...); having(told, "started a shell") != 1 {
+		t.Errorf("the next one: %q", told)
+	}
+}
+
+// The console is read after SSH, so its login can be newer than one not seen yet.
+func TestConsoleLoginDoesNotHideOneWithSSH(t *testing.T) {
+	w := linked(t, "en")
+	w.told()
+	ssh := model.Login{At: w.now.Add(time.Second), User: "ann", IP: "192.0.2.7", Method: "password"}
+	console := model.Login{At: w.now.Add(2 * time.Second), User: "root", Method: "console"}
+	w.now = w.now.Add(time.Minute)
+	w.server.logins.Accepted = []model.Login{console}
+	w.told()
+	w.server.logins.Accepted = []model.Login{console, ssh}
+	if told := w.told(); len(told) != 1 || having(told, "192.0.2.7") != 1 {
 		t.Errorf("%q", told)
 	}
 }

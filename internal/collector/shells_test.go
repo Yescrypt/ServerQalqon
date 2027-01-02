@@ -158,14 +158,19 @@ func TestRelayWithManyFiles(t *testing.T) {
 func TestSuspects(t *testing.T) {
 	in := func(unit string, p procTestProcess) procTestProcess { p.cgroup = "/system.slice/" + unit; return p }
 	old, young := 500, 3600*100-500
+	person := func(p procTestProcess) procTestProcess {
+		p.cgroup = "/user.slice/user-1000.slice/session-3.scope"
+		return p
+	}
 	root := shellsTree(t,
 		shellsProcess(10, "/tmp/x/kdevtmpfsi", "secret name"),
 		shellsProcess(11, "/var/tmp/.a\x1b[31m (deleted)", "a"),
 		shellsProcess(12, "/dev/shm/b", "b"),
 		shellsProcess(13, "/memfd:evil (deleted)", "b"),
 		shellsProcess(14, "/memfd:runc_cloned:/proc/self/exe (deleted)", "runc"), // young
-		shellsProcess(15, "/tmp/go-build716565216/b250/feeds.test", "x"),
-		shellsProcess(16, "/tmp/.mount_abc/app", "x"),
+		person(shellsProcess(15, "/tmp/go-build716565216/b250/feeds.test", "x")),
+		person(shellsProcess(16, "/tmp/.mount_abc/app", "x")),
+		shellsProcess(18, "/tmp/go-build1/x", "x"), // the name alone is no excuse
 		shellsProcess(17, "/srv/tmp/x", "x"),
 		in("php8.4-fpm.service", shellsProcess(20, "/usr/bin/dash", "php", "/dev/null")),
 		in("php84-php-fpm.service", shellsProcess(21, "/usr/bin/bash", "sh")),
@@ -182,7 +187,7 @@ func TestSuspects(t *testing.T) {
 	for _, s := range suspects {
 		got = append(got, fmt.Sprintf("%s %d %s %s", s.Kind, s.PID, s.Process, s.Unit))
 	}
-	want := []string{"tmp 10 kdevtmpfsi nginx.service", "tmp 11 .a[31m nginx.service", "tmp 12 b nginx.service", "tmp 13 memfd:evil nginx.service",
+	want := []string{"tmp 10 kdevtmpfsi nginx.service", "tmp 11 .a[31m nginx.service", "tmp 12 b nginx.service", "tmp 13 memfd:evil nginx.service", "tmp 18 x nginx.service",
 		"webshell 20 dash php8.4-fpm.service", "webshell 21 bash php84-php-fpm.service", "webshell 22 busybox apache2@shop.service"}
 	if !complete || !reflect.DeepEqual(got, want) {
 		t.Errorf("%v\ngot  %q\nwant %q", complete, got, want)

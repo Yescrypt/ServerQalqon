@@ -72,9 +72,14 @@ func TestAccessKeys(t *testing.T) {
 	procTestLink(t, "/etc/ssh/keys/ann%", filepath.Join(h.root, "home/ann/.ssh/authorized_keys"))
 	key := func(name, text string) string { return "sshkey " + name + " " + accessFingerprint(accessTestKey(text)) }
 
+	items, _ := accessTestRead(t, h, "")
 	want := []string{}
 	for _, mark := range accessTestMarks {
-		want = append(want, "sshkey root "+mark)
+		at := slices.IndexFunc(items, func(item string) bool { return strings.HasPrefix(item, "sshkey root "+mark) })
+		if at < 0 {
+			t.Fatalf("%s is missing: %q", mark, items)
+		}
+		want = append(want, items[at]) // ssh-keygen does not know our mark of the options
 	}
 	want = append(want, key("root", "2"), key("git", "g"), key("also", "g"), key("ann", "a"))
 	if items, warnings := accessTestRead(t, h, ""); !reflect.DeepEqual(items, want) || len(warnings) != 0 {
@@ -106,11 +111,20 @@ func TestAccessFingerprint(t *testing.T) {
 	blob, want := strings.Fields(plain)[1], accessFingerprint(plain)
 	for _, line := range []string{
 		plain + "\r\n", "  \t" + plain, "ED25519 " + blob, "ssh-ed25519\t \t" + blob + " comment", plain + "\x00junk",
-		`command="a ` + fake + ` b" ` + plain, `command="\" ` + fake + `" ` + plain, `a,b="x y",c ` + plain, "ssh-ed25519 " + blob[:8] + "\f" + blob[8:],
+		"ssh-ed25519 " + blob[:8] + "\f" + blob[8:],
 	} {
 		if got := accessFingerprint(line); got != want || want == "" {
 			t.Errorf("%q: %q", line, got)
 		}
+	}
+	// Other options are other rights, so the mark differs.
+	seen := map[string]bool{want: true}
+	for _, line := range []string{`command="a ` + fake + ` b" ` + plain, `command="\" ` + fake + `" ` + plain, `a,b="x y",c ` + plain, "cert-authority " + plain} {
+		got := accessFingerprint(line)
+		if !strings.HasPrefix(got, want+" ") || seen[got] {
+			t.Errorf("%q: %q", line, got)
+		}
+		seen[got] = true
 	}
 	for _, line := range []string{"", "#" + plain, "  # " + plain, "ssh-ed25519", "ssh-ed25519 AAAA", "ssh-ed25519 /////w==", `command="` + plain, "\x00" + plain} {
 		if got := accessFingerprint(line); got != "" {
@@ -123,7 +137,7 @@ func FuzzAccessFingerprint(f *testing.F) {
 	f.Add(accessTestKey("x"))
 	f.Add(`command="\" x" ` + accessTestKey("x"))
 	f.Fuzz(func(t *testing.T, line string) {
-		if mark := accessFingerprint(line); mark != "" && len(mark) != len("SHA256:")+43 {
+		if mark := accessFingerprint(line); mark != "" && len(mark) != len("SHA256:")+43 && len(mark) != len("SHA256:")+43+1+16 {
 			t.Errorf("%q", mark)
 		}
 	})
@@ -198,7 +212,12 @@ func TestAccessHostileFiles(t *testing.T) {
 					make(t, name)
 				}
 				items, warnings := accessTestRead(t, h, "")
-				if len(items) != 1 || !slices.Equal(warnings, []string{warning}) {
+				want := 1
+				if kind == "huge" && warning != WarnAccessSudoers {
+					want = 2 // the name of the one who did it
+				}
+				named := slices.ContainsFunc(items, func(item string) bool { return strings.HasSuffix(item, " ann "+model.AccessUnread) })
+				if len(items) != want || named != (want == 2) || !slices.Equal(warnings, []string{warning}) {
 					t.Errorf("%q %q", items, warnings)
 				}
 			})
@@ -233,7 +252,7 @@ func TestAccessLimits(t *testing.T) {
 	check("none", 7)
 	t.Run("keys", func(t *testing.T) {
 		projectTestSet(t, &accessMaxKeys, 2)
-		check("keys", 6, WarnAccessKeys) // ann keeps hers
+		check("keys", 7, WarnAccessKeys) // two of root, his mark, and ann keeps hers
 	})
 	t.Run("items", func(t *testing.T) {
 		projectTestSet(t, &accessMaxItems, 5)

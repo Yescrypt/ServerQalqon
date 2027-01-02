@@ -29,6 +29,7 @@ type apacheHost struct {
 	ssl       string // "on", "off" or "" when not given
 	root      string // DocumentRoot
 	sections  []*apacheAccess
+	elsewhere bool // what we ask for may not come from the DocumentRoot
 }
 
 // apacheAddress is one address of <VirtualHost>.
@@ -146,6 +147,9 @@ func (r *apacheReader) line(line string, scope *apacheScope, depth int) {
 		return
 	}
 	name, args := strings.ToLower(words[0]), words[1:]
+	if !section && !scope.ignore {
+		scope.host.elsewhere = scope.host.elsewhere || servesElsewhere(name, args, scope.access)
+	}
 	if section {
 		r.openSection(name, args, scope)
 	} else if !scope.ignore && len(args) > 0 && scope.access != nil {
@@ -478,6 +482,26 @@ func (r *apacheReader) addAccess(name string, args []string, host *apacheHost) *
 	return access
 }
 
+// servesElsewhere is true when a rule takes one of our paths to another program
+// or folder. The rules of <Directory> then say nothing about the answer.
+func servesElsewhere(name string, args []string, inside *apacheAccess) bool {
+	switch {
+	case len(args) == 0 || name == "proxypass" && args[len(args)-1] == "!":
+		return false
+	case name == "rewriterule":
+		flags := strings.Split(strings.ToLower(strings.Trim(args[len(args)-1], "[]")), ",")
+		return len(args) > 2 && (slices.Contains(flags, "p") || slices.Contains(flags, "proxy"))
+	case name == "proxypass" || name == "alias":
+		if inside != nil && len(args) < 2 || inside != nil && !strings.HasPrefix(args[0], "/") { // the path is that of the section
+			return inside.pattern || canMatch(inside.path, false, false)
+		}
+		return canMatch(args[0], false, false)
+	case name == "proxypassmatch" || name == "aliasmatch":
+		return canMatch(args[0], true, false)
+	}
+	return false
+}
+
 func (r *apacheReader) accessDirective(name string, args []string, scope *apacheScope, depth int) {
 	access := scope.access
 	switch name {
@@ -486,6 +510,9 @@ func (r *apacheReader) accessDirective(name string, args []string, scope *apache
 	case "satisfy":
 		access.open = access.open || strings.EqualFold(args[0], "any")
 	case "require":
+		if len(args) > 1 && strings.EqualFold(args[0], "all") && strings.EqualFold(args[1], "denied") {
+			return // we ask only about files that were given, so this is not for them
+		}
 		if scope.unsure || !requireLimits(args) {
 			access.open = true
 		}
@@ -497,8 +524,6 @@ func (r *apacheReader) accessDirective(name string, args []string, scope *apache
 // beside each other are alternatives, so each one must.
 func requireLimits(args []string) bool {
 	switch strings.ToLower(args[0]) {
-	case "all":
-		return len(args) > 1 && strings.EqualFold(args[1], "denied")
 	case "ip":
 		return len(args) > 1 && !slices.ContainsFunc(args[1:], isEveryone)
 	case "local", "host", "user", "group", "valid-user":
@@ -543,6 +568,9 @@ func (r *apacheReader) limits(host *apacheHost) bool {
 		case s.kind == "directory" && open && within(filepath.Clean(s.path), root):
 			return false
 		}
+	}
+	if r.main.elsewhere || host.elsewhere {
+		return location
 	}
 	return location || root != "." && directory != nil && !directory.open
 }

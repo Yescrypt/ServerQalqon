@@ -35,17 +35,21 @@ const (
 	roamsFrom    = 5  // large networks
 	suspectsMost = 10 // lines in a message
 	suspectAgain = 30 * day
+	suspectsADay = 5 // for each user of each service
 	shellsMost   = 5 // for each user of each service in a day
 	ipTime       = time.Minute
 )
 
 // loginPlan is what is known about the logins so far.
 type loginPlan struct {
-	Newest time.Time            // everything up to it was handled
-	Known  map[string]time.Time // when a user came from an address the last time
-	Quiet  map[string]time.Time // the same for logins with a key that were not told
-	Danger map[string]time.Time // when a red message was sent about them
-	Sent   []loginSent          // messages of the last day
+	Newest time.Time // everything up to it was handled
+	// The same for the console. Its lines are read later, so a login there must
+	// not make one with SSH look handled that came in between.
+	NewestConsole time.Time
+	Known         map[string]time.Time // when a user came from an address the last time
+	Quiet         map[string]time.Time // the same for logins with a key that were not told
+	Danger        map[string]time.Time // when a red message was sent about them
+	Sent          []loginSent          // messages of the last day
 
 	Waiting    map[string]int // logins over the limit, by user
 	WaitingRed bool
@@ -191,6 +195,9 @@ func (b *Bot) newLogins(ctx context.Context, logins model.Logins, uncounted bool
 		// The clock was wrong. Who came since it was set right is not lost.
 		p.Newest = now.Add(-2 * loginsEvery)
 	}
+	if p.NewestConsole.IsZero() || p.NewestConsole.After(now) {
+		p.NewestConsole = p.Newest
+	}
 	failed := map[string]int{}
 	for _, f := range logins.Failed {
 		failed[model.Network(f.IP)] += f.Passwords // all own addresses are one
@@ -213,13 +220,17 @@ func (b *Bot) newLogins(ctx context.Context, logins model.Logins, uncounted bool
 		p.Sent = append(p.Sent, loginSent{At: now, User: l.User, Red: red})
 		return true
 	}
-	newest, before := p.Newest, len(p.Waiting)
+	newest, newestConsole, before := p.Newest, p.NewestConsole, len(p.Waiting)
 	for _, l := range slices.Backward(logins.Accepted) { // the oldest first
-		if !l.At.After(p.Newest) {
+		handled, last := p.Newest, &newest
+		if l.Method == "console" {
+			handled, last = p.NewestConsole, &newestConsole
+		}
+		if !l.At.After(handled) {
 			continue
 		}
-		if l.At.After(newest) {
-			newest = l.At
+		if l.At.After(*last) {
+			*last = l.At
 		}
 		who, count := place(l), failed[model.Network(l.IP)]
 		_, known := p.Known[who]
@@ -263,10 +274,10 @@ func (b *Bot) newLogins(ctx context.Context, logins model.Logins, uncounted bool
 			return err // the next time all of them come again
 		}
 	}
-	if newest.Equal(p.Newest) && !first && len(p.Waiting) == 0 {
+	if newest.Equal(p.Newest) && newestConsole.Equal(p.NewestConsole) && !first && len(p.Waiting) == 0 {
 		return nil
 	}
-	p.Newest = newest
+	p.Newest, p.NewestConsole = newest, newestConsole
 	if first && len(logins.Accepted) > 0 {
 		// Somebody can be inside for days already, and only the owner can know.
 		text := b.t("bot.login_first", map[string]string{"server": b.Config.ServerName}) + "\n\n" + strings.Join(b.acceptedLines(logins), "\n")
@@ -490,8 +501,17 @@ func (b *Bot) newSuspects(ctx context.Context, suspects []model.Suspect) error {
 	if told == nil {
 		told = map[string]time.Time{}
 	}
-	maps.DeleteFunc(told, func(_ string, at time.Time) bool { age := b.Now().Sub(at); return age < 0 || age >= suspectAgain })
+	maps.DeleteFunc(told, func(key string, at time.Time) bool {
+		age := b.Now().Sub(at)
+		// A second web shell looks like the first, so a day is enough for it.
+		return age < 0 || age >= suspectAgain || age >= day && (strings.HasPrefix(key, model.SuspectWebShell+"\n") || strings.HasSuffix(key, "\n"))
+	})
 	lines, priority := []string{}, news
+	// The web shells first: other programs must not push them out.
+	suspects = slices.Clone(suspects)
+	slices.SortStableFunc(suspects, func(x, y model.Suspect) int {
+		return cmp.Compare(y.Kind, x.Kind)
+	})
 	for _, s := range suspects {
 		process := strings.Join([]string{s.Kind, number(s.PID), s.Process}, " ")
 		seen[process] = true
@@ -499,17 +519,29 @@ func (b *Bot) newSuspects(ctx context.Context, suspects []model.Suspect) error {
 		if strings.HasPrefix(unit, "docker-") || strings.HasPrefix(unit, "session-") {
 			unit, _, _ = strings.Cut(unit, "-") // the rest is new every time
 		}
-		key := strings.Join([]string{s.Kind, s.User, unit, s.Process}, "\n")
-		if _, known := told[key]; known || !b.suspectsSeen[process] {
-			continue
+		group := strings.Join([]string{s.Kind, s.User, unit, ""}, "\n")
+		key, text := group+s.Process, "bot.suspect_"+s.Kind
+		if _, known := told[key]; known || !b.suspectsSeen[process] || len(lines) == suspectsMost {
+			continue // what does not fit now comes with the next look
+		}
+		// Any user can start such programs under a new name all day.
+		count := 0
+		for other, at := range told {
+			if strings.HasPrefix(other, group) && b.Now().Sub(at) < day {
+				count++
+			}
+		}
+		if count > suspectsADay {
+			continue // the owner knows that there are more
+		}
+		if count == suspectsADay {
+			key, text = group, "bot.suspect_more"
 		}
 		told[key] = b.Now()
 		if s.Kind == model.SuspectWebShell {
 			priority = urgent
 		}
-		if len(lines) < suspectsMost {
-			lines = append(lines, b.t("bot.suspect_"+s.Kind, map[string]string{"user": s.User, "process": s.Process, "pid": number(s.PID), "unit": cmp.Or(s.Unit, b.t("bot.login_unread", nil))}))
-		}
+		lines = append(lines, b.t(text, map[string]string{"user": s.User, "process": s.Process, "pid": number(s.PID), "unit": cmp.Or(s.Unit, b.t("bot.login_unread", nil))}))
 	}
 	b.suspectsSeen = seen
 	if len(lines) == 0 {

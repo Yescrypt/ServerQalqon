@@ -7,6 +7,7 @@ package inventory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"strings"
@@ -26,6 +27,7 @@ type gemLock struct {
 	section string
 	wanted  map[string]bool // nil until DEPENDENCIES is seen
 	broken  bool
+	outside int // gems from Git or a local folder
 }
 
 func readRuby(ctx context.Context, dir *os.Root) *Found {
@@ -56,6 +58,9 @@ func readRuby(ctx context.Context, dir *os.Root) *Found {
 	}
 	found := lock.set.found("ruby", model.SourceLock, changed, warnings...)
 	markIndirect(found.Packages, lock.wanted)
+	if lock.outside > 0 {
+		found.Notes = append(found.Notes, fmt.Sprintf("ruby: %d gems are not from rubygems.org and are not checked", lock.outside))
+	}
 	return found
 }
 
@@ -73,6 +78,8 @@ func (l *gemLock) read(line string) {
 	case l.section == "DEPENDENCIES" && indent == 2: // "rails (~> 7.0)" or "own!"
 		name, _, _ := strings.Cut(text, " ")
 		l.wanted[strings.TrimSuffix(name, "!")] = true
+	case (l.section == "GIT" || l.section == "PATH") && indent == 4:
+		l.outside++
 	case l.section == "GEM" && indent == 4: // 6 spaces are what a gem needs
 		l.addSpec(text)
 	}

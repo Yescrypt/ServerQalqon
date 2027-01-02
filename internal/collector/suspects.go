@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,7 +19,8 @@ const suspectAge = 2 * time.Minute
 var suspectFolders = []string{"/tmp/", "/var/tmp/", "/dev/shm/"}
 
 // suspectTools run from there on a healthy server: "go run" and "go test", and
-// AppImage.
+// AppImage. Only people who have logged in use them, so the name alone is no
+// excuse for a program of a web server.
 var suspectTools = []string{"/tmp/go-build", "/tmp/.mount_"}
 
 // suspectWebUnit: PHP of a distribution is "php8.4-fpm", of others "php84-php-fpm".
@@ -28,6 +30,15 @@ var suspectWebUnit = regexp.MustCompile(`^(php.*-fpm|apache2|httpd|nginx|caddy|l
 // can write, and a shell that a web server has started and that stays.
 func (s *shellScan) suspect(process procProcess, exe string, isShell bool) error {
 	kind := suspectByPath(exe)
+	if kind != "" && suspectTool(exe) {
+		cgroup, err := process.cgroup()
+		if err != nil {
+			return err
+		}
+		if strings.Contains(cgroup, "/user.slice/") {
+			return nil
+		}
+	}
 	if kind == "" && isShell {
 		cgroup, err := process.cgroup()
 		if err != nil {
@@ -65,12 +76,11 @@ func (s *shellScan) suspect(process procProcess, exe string, isShell bool) error
 	return nil
 }
 
+func suspectTool(exe string) bool {
+	return slices.ContainsFunc(suspectTools, func(tool string) bool { return strings.HasPrefix(exe, tool) })
+}
+
 func suspectByPath(exe string) string {
-	for _, tool := range suspectTools {
-		if strings.HasPrefix(exe, tool) {
-			return ""
-		}
-	}
 	for _, folder := range append([]string{"/memfd:"}, suspectFolders...) {
 		if strings.HasPrefix(exe, folder) {
 			return model.SuspectTmp

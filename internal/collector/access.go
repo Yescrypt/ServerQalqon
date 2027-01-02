@@ -45,6 +45,7 @@ const (
 
 var (
 	errAccessUnread  = errors.New("could not be read completely")
+	errAccessLarge   = errors.New("too large")
 	errAccessNotFile = errors.New("not a regular file")
 )
 
@@ -143,6 +144,9 @@ func (r *accessReader) crontabs(ctx context.Context, accounts []account) {
 			continue
 		}
 		content, err := r.read(ctx, path.Join(accessCrontabs, name))
+		if errors.Is(err, errAccessLarge) {
+			r.add(model.AccessCrontab, name, model.AccessUnread, WarnAccessCrontabs)
+		}
 		if err != nil {
 			r.warn(WarnAccessCrontabs)
 		} else if jobs := accessJobs(content); len(jobs) > 0 {
@@ -197,6 +201,9 @@ func accessKeyFiles(ctx context.Context, settings func(context.Context) ([]byte,
 type accessKeys struct {
 	marks    []string
 	complete bool
+	// strange: the file is made so that it cannot be read completely. Its owner
+	// is named, because somebody may hide a new key that way.
+	strange bool
 }
 
 func (r *accessReader) keys(ctx context.Context, accounts []account, patterns []string) {
@@ -212,13 +219,18 @@ func (r *accessReader) keys(ctx context.Context, accounts []account, patterns []
 			if _, ok := known[file]; !ok {
 				content, err := r.read(ctx, file)
 				keys := accessParseKeys(content)
+				keys.strange = !keys.complete || errors.Is(err, errAccessLarge)
 				keys.complete = keys.complete && err == nil
 				known[file] = keys
 			}
 			if !known[file].complete {
 				r.warn(WarnAccessKeys)
 			}
-			for _, mark := range known[file].marks {
+			marks := known[file].marks
+			if known[file].strange {
+				marks = append(slices.Clone(marks), model.AccessUnread)
+			}
+			for _, mark := range marks {
 				if !seen[mark] {
 					seen[mark] = true
 					r.add(model.AccessSSHKey, a.name, mark, WarnAccessKeys)
@@ -251,12 +263,12 @@ func accessParseKeys(content []byte) accessKeys {
 			continue
 		}
 		if len(marks) >= accessMaxKeys {
-			return accessKeys{marks, false}
+			return accessKeys{marks: marks}
 		}
 		seen[mark] = true
 		marks = append(marks, mark)
 	}
-	return accessKeys{marks, true}
+	return accessKeys{marks: marks, complete: true}
 }
 
 // accessFingerprint returns "" for a line without a key. It is as generous as
@@ -274,8 +286,13 @@ func accessFingerprint(line string) string {
 			return mark
 		}
 	}
-	_, rest = accessCutWord(strings.TrimLeft(line[accessOptionsEnd(line):], " \t"))
-	return accessKeyMark(rest)
+	end := accessOptionsEnd(line)
+	_, rest = accessCutWord(strings.TrimLeft(line[end:], " \t"))
+	mark := accessKeyMark(rest)
+	if mark != "" { // without its "command=" or "from=" a key can do more
+		mark += " " + accessMark([]byte(line[:end]))
+	}
+	return mark
 }
 
 func accessCutWord(text string) (word, rest string) {
@@ -417,8 +434,11 @@ func accessReadFile(space *projectSpace, name string) ([]byte, error) {
 		return nil, errAccessUnread
 	}
 	content, err := io.ReadAll(io.LimitReader(file, int64(accessMaxFile)+1))
-	if err != nil || len(content) > accessMaxFile {
+	if err != nil {
 		return nil, errAccessUnread
+	}
+	if len(content) > accessMaxFile {
+		return nil, errAccessLarge
 	}
 	return content, nil
 }

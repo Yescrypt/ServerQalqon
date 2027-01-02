@@ -210,6 +210,10 @@ const (
 	AccessCrontab = "crontab"
 )
 
+// AccessUnread is the Mark for a file that is made so that it cannot be read
+// completely. Something may be hidden in it.
+const AccessUnread = "unread"
+
 // Access is what lets somebody in again, or makes him root.
 type Access struct {
 	Items []AccessItem `json:"items"`

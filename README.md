@@ -88,7 +88,7 @@ To install by hand, to update or to remove it, see [More about the installation]
 ## Features
 
 ### 🔄 No version is left behind
-- Finds outdated packages with known holes in Node.js, PHP (Composer) and Python projects, also inside running Docker containers.
+- Finds outdated packages with known holes in Node.js, PHP (Composer), Python, Go and Ruby projects and in plugins of WordPress, also inside running Docker and Podman containers.
 - Finds waiting security updates of Ubuntu and Debian, and tells when automatic security updates are off or have stopped working.
 - Tells when support ends: for the system, PHP, Node.js, databases and frameworks.
 - Notices what was updated but still runs the old code: services, and a kernel that waits for a restart.
@@ -112,6 +112,9 @@ To install by hand, to update or to remove it, see [More about the installation]
 
 ### 🕵️ Signs that somebody got in
 - A new user who can log in, new admin rights, a second user equal to root.
+- A new SSH key, or a changed `sudoers` file or crontab.
+- A program that runs from `/tmp`, and a shell that your web server has started.
+- A login at the console of the server, past SSH.
 - A new service or cron file that no package brought, and a library that is loaded into every program (`/etc/ld.so.preload`).
 
 ### ⛔ Blocking from Telegram
@@ -127,11 +130,11 @@ To install by hand, to update or to remove it, see [More about the installation]
 
 ### 🔑 SSH and secret files
 - Logins with a password, for root too, and accounts without one.
-- `/.env`, `/.git` and backups that your Nginx sites give to everybody.
+- `/.env`, `/.git` and backups that your Nginx, Apache or Caddy sites give to everybody.
 
 ### 💾 Before the site stops
 - A disk that is nearly full, by space or by number of files. A large disk with many free gigabytes makes no noise.
-- A certificate of your Nginx sites that was not renewed in time.
+- A certificate of your sites (Nginx, Apache, Caddy) that was not renewed in time.
 
 ### 💬 Clear messages
 - Uzbek or English. 🔴 today, 🟡 this week, ⚪ no hurry.
@@ -200,11 +203,11 @@ it, never block it. `/blocks` shows both lists, `/ip 203.0.113.5` opens any addr
   replace a pentest.
 - A score of 100 does not mean "the server is secure". It means "nothing was found
   where we looked".
-- An attacker who is root can switch the bot off or lie to it. Logins that do not use
-  OpenSSH, and shells that are hidden behind a pipe or a tunnel, are not seen.
+- An attacker who is root can switch the bot off or lie to it. Logins through
+  Docker or a hosting panel, and shells inside an encrypted tunnel, are not seen.
 - Bot chats in Telegram are not end-to-end encrypted.
-- Not checked: Go, Ruby and Java projects, stopped containers, Podman, and Apache or
-  Caddy sites for secret files. The full list is in
+- Not checked: Java projects, stopped containers, containers of Podman that do not belong to
+  root, and web sites inside containers for secret files. The full list is in
   [the security model](docs/SECURITY-MODEL.md#what-the-collector-may-miss).
 - ServerQalqon has no certificate. In Uzbekistan, state bodies and critical information
   infrastructure must use certified protection tools (law O'RQ-764, article 19), so
@@ -223,7 +226,8 @@ it, never block it. `/blocks` shows both lists, `/ip 203.0.113.5` opens any addr
 |---|---|
 | Your Telegram bot | the name you gave the server, names of projects, packages and containers, folders, port numbers, user names and addresses of those who logged in or tried to |
 | OSV (osv.dev) | package names and versions |
-| npm, PyPI, Packagist | the name of a package that needs an update, PyPI also its new version |
+| npm, PyPI, Packagist, RubyGems, proxy.golang.org | the name of a package that needs an update, PyPI also its new version |
+| api.wordpress.org | names of your WordPress plugins and themes |
 | EPSS (first.org) | CVE numbers |
 | RIPEstat (ripe.net) | an address, when you press its button or it is guessing your SSH passwords |
 | Shodan InternetDB (shodan.io) | the same address, only when you switch it on with `shodan = true` under `[lookup]`; it is free for non-commercial use |

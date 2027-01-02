@@ -92,7 +92,7 @@ Yangilash va o'chirish [pastda](#update), qo'lda o'rnatish [inglizcha README](RE
 ## Imkoniyatlar
 
 ### 🔄 Eski versiyada qolib ketmaysiz
-- Node.js, PHP (Composer) va Python loyihalaridagi eskirgan, zaifligi ma'lum paketlarni topadi, ishlab turgan Docker konteynerlari ichida ham.
+- Node.js, PHP (Composer), Python, Go va Ruby loyihalari hamda WordPress plaginlaridagi eskirgan, zaifligi ma'lum paketlarni topadi, ishlab turgan Docker va Podman konteynerlari ichida ham.
 - Ubuntu va Debian'ning kutayotgan xavfsizlik yangilanishlarini topadi. Avtomatik yangilanish o'chiq bo'lsa yoki ishlamay qolsa, aytadi.
 - Tizim, PHP, Node.js, bazalar va framework'larni qo'llab-quvvatlash qachon tugashini aytadi.
 - Yangilangan, lekin hali eski kodda ishlayotgan servislarni va restart kutayotgan yadroni payqaydi.
@@ -116,6 +116,9 @@ Yangilash va o'chirish [pastda](#update), qo'lda o'rnatish [inglizcha README](RE
 
 ### 🕵️ Kimdir kirib olganining izlari
 - Serverga kira oladigan yangi user, yangi admin huquqi, root bilan teng ikkinchi user.
+- Yangi SSH kalit, o'zgargan `sudoers` fayli yoki crontab.
+- `/tmp` dan ishlayotgan dastur va veb-server ochgan shell.
+- SSH'dan emas, server konsolidan kirish.
 - Hech qaysi paketga tegishli bo'lmagan yangi servis yoki cron fayli va har bir dasturga yuklanadigan kutubxona (`/etc/ld.so.preload`).
 
 ### ⛔ Telegram'dan bloklash
@@ -131,11 +134,11 @@ Yangilash va o'chirish [pastda](#update), qo'lda o'rnatish [inglizcha README](RE
 
 ### 🔑 SSH va maxfiy fayllar
 - Parol bilan kirish (root uchun ham) va parolsiz akkauntlar.
-- Nginx saytlaringiz hammaga berib yuborayotgan `/.env`, `/.git` va zaxira nusxalar.
+- Nginx, Apache yoki Caddy saytlaringiz hammaga berib yuborayotgan `/.env`, `/.git` va zaxira nusxalar.
 
 ### 💾 Sayt to'xtab qolmasidan oldin
 - To'lib qolayotgan disk: joyi ham, fayllar soni ham. Ko'p gigabayti bo'sh katta disk bekorga bezovta qilmaydi.
-- Nginx saytingizning vaqtida yangilanmagan sertifikati.
+- Saytingizning (Nginx, Apache, Caddy) vaqtida yangilanmagan sertifikati.
 
 ### 💬 Tushunarli xabarlar
 - O'zbekcha yoki inglizcha. 🔴 bugun, 🟡 shu hafta, ⚪ shoshilmasa bo'ladi.
@@ -197,9 +200,9 @@ U siz ishlaydigan manzillarni so'raydi, ularni keyin bloklab bo'lmaydi. Shundan 
 - Ba'zan bekorga ogohlantiradi, ba'zan nimanidir o'tkazib yuboradi. Buni kamaytirish mumkin, nolga tushirib bo'lmaydi.
 - O'zingiz yozgan koddagi xatolar (masalan, SQL injection) topilmaydi. Bu pentest o'rnini bosmaydi.
 - 100 ball "server xavfsiz" degani emas. U "tekshirilgan joyda muammo topilmadi" degani.
-- Root olgan hujumchi botni o'chirishi yoki aldashi mumkin. OpenSSH'dan o'tmagan kirishlar va pipe yoki tunnel ortiga yashiringan shell ko'rinmaydi.
+- Root olgan hujumchi botni o'chirishi yoki aldashi mumkin. Docker yoki hosting paneli orqali kirish va shifrlangan tunnel ichidagi shell ko'rinmaydi.
 - Telegram'dagi bot chatlari end-to-end shifrlanmagan.
-- Tekshirilmaydi: Go, Ruby va Java loyihalari, to'xtatilgan konteynerlar, Podman, Apache va Caddy saytlaridagi maxfiy fayllar. To'liq ro'yxat: [xavfsizlik modeli](docs/SECURITY-MODEL.md#what-the-collector-may-miss) (inglizcha).
+- Tekshirilmaydi: Java loyihalari, to'xtatilgan konteynerlar, root'ga tegishli bo'lmagan Podman konteynerlari, konteyner ichidagi saytlarning maxfiy fayllari. To'liq ro'yxat: [xavfsizlik modeli](docs/SECURITY-MODEL.md#what-the-collector-may-miss) (inglizcha).
 - ServerQalqon sertifikatlanmagan. O'zbekistonda davlat organlari va muhim axborot infratuzilmasi uchun himoya vositalari majburiy sertifikatlanadi (O'RQ-764, 19-modda), shuning uchun u ular uchun mo'ljallanmagan.
 
 ## Nima qilmaydi
@@ -215,7 +218,8 @@ U siz ishlaydigan manzillarni so'raydi, ularni keyin bloklab bo'lmaydi. Shundan 
 |---|---|
 | O'zingizning Telegram botingiz | serverga o'zingiz bergan nom, loyiha, paket va konteyner nomlari, papkalar, port raqamlari, kirgan yoki urinib ko'rganlarning user nomi va IP manzili |
 | OSV (osv.dev) | paket nomi va versiyasi |
-| npm, PyPI, Packagist | yangilash kerak bo'lgan paketning nomi, PyPI'ga yangi versiyasi ham |
+| npm, PyPI, Packagist, RubyGems, proxy.golang.org | yangilash kerak bo'lgan paketning nomi, PyPI'ga yangi versiyasi ham |
+| api.wordpress.org | WordPress plagin va mavzularingizning nomi |
 | EPSS (first.org) | CVE raqamlari |
 | RIPEstat (ripe.net) | IP manzil: siz tugmasini bossangiz, `/ip` yozsangiz yoki u SSH parolini terayotgan bo'lsa |
 | Shodan InternetDB (shodan.io) | o'sha IP manzil, faqat sozlamaning `[lookup]` bo'limida `shodan = true` qilsangiz; notijorat foydalanish uchun bepul |

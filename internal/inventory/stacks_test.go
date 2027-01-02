@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,7 +41,7 @@ retract [v0.1.0, v0.2.0]
 	found := Read(t.Context(), testFolder(t, map[string]string{"go.mod": mod}))
 	const want = "example.com/fork@1.0.1 example.com/old@3.0.0+incompatible example.com/other@1.0.0 github.com/BurntSushi/toml@1.3.2 golang.org/x/net@0.16.0"
 	if len(found) != 1 || versions(found[0]) != want || found[0].Manager != "go" || found[0].Source != model.SourceLock ||
-		found[0].Incomplete() || indirect(&found[0]) != "golang.org/x/net" {
+		found[0].Incomplete() || indirect(&found[0]) != "golang.org/x/net" || !slices.Equal(found[0].Notes, []string{"go: 1 modules come from a local folder and are not checked"}) {
 		t.Fatalf("%+v", found)
 	}
 	for name, broken := range map[string]string{
@@ -93,7 +94,7 @@ BUNDLED WITH
 	found := Read(t.Context(), testFolder(t, map[string]string{"Gemfile": "", "Gemfile.lock": strings.ReplaceAll(lock, "\n", "\r\n")}))
 	const want = "nokogiri@1.16.0 racc@1.7.3 rails@7.1.0.beta1"
 	if len(found) != 1 || versions(found[0]) != want || found[0].Manager != "bundler" || found[0].Incomplete() ||
-		indirect(&found[0]) != "nokogiri racc" {
+		indirect(&found[0]) != "nokogiri racc" || !slices.Equal(found[0].Notes, []string{"ruby: 2 gems are not from rubygems.org and are not checked"}) {
 		t.Fatalf("%+v", found)
 	}
 	for name, files := range map[string]map[string]string{

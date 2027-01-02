@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -31,7 +32,7 @@ var (
 
 // wpField finds a header line the way WordPress does.
 func wpField(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(?mi)^[ \t/*#@]*` + name + `:(.*)$`)
+	return regexp.MustCompile(`(?mi)^(?:[ \t]*<\?php)?[ \t/*#@]*` + name + `:(.*)$`)
 }
 
 // wpScan is the state of one read.
@@ -150,6 +151,7 @@ func (s *wpScan) header(file, slug string) bool {
 		s.unknown++
 		return false
 	}
+	head = bytes.ReplaceAll(head, []byte("\r"), []byte("\n")) // as WordPress does
 	if !wpPluginName.Match(head) {
 		return false
 	}

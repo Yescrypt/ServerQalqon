@@ -208,11 +208,25 @@ func (c secretCheck) otherServers() []assess.Note {
 		notes = append(notes, assess.Note{Code: "secret_other_server", Params: map[string]string{"name": name}})
 	}
 	for _, container := range c.server.Containers {
-		if container.State == "running" && container.Versions["NGINX_VERSION"] != "" {
+		switch {
+		case container.State != "running":
+		case container.Versions["NGINX_VERSION"] != "":
 			add("Nginx (" + container.Name + ")")
+		case servesWeb(container):
+			add(container.Name)
 		}
 	}
 	return notes
+}
+
+// servesWeb: a container on the ports of the web, or with the image of a web
+// server, because one in the network of the server itself publishes nothing.
+func servesWeb(container model.Container) bool {
+	name, _, _ := strings.Cut(container.Image[strings.LastIndexByte(container.Image, '/')+1:], ":")
+	return slices.Contains([]string{"nginx", "httpd", "caddy", "traefik", "haproxy", "openresty"}, name) ||
+		slices.ContainsFunc(container.Ports, func(p model.PublishedPort) bool {
+			return p.Proto == "tcp" && (p.HostPort == 80 || p.HostPort == 443)
+		})
 }
 
 // hasAny is true also when we may not look: "not installed" must be certain.
