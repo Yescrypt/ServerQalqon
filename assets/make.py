@@ -1,23 +1,17 @@
 #!/usr/bin/env python3
-"""Draws the pictures of the README: run it in this folder, it needs chromium and ffmpeg.
+"""Rebuild the README images with Chromium and FFmpeg.
 
-The messages are made from the texts of the bot (locales/), with example data. The
-pictures of each language are in its own folder, en/ or uz/.
+The layout in readme.css uses guardian.webp as the shared background.
+Messages use example data and the bot's texts from locales/. Output goes to
+en/ and uz/. Install Noto Sans, Noto Color Emoji and Fira Code before rendering.
 """
 import os, subprocess, tempfile, tomllib
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOGO = open(f"{HERE}/logo.svg").read()
-CSS = """*{box-sizing:border-box;margin:0}body{background:#070C18;color:#E6EDF7;font-family:'Noto Sans',sans-serif;overflow:hidden}
-code,.term{font-family:'Fira Code',monospace}code{color:#7DD3FC}.em{font-family:'Noto Color Emoji'}
-.msg{background:#17233A;border:1px solid #24344F;border-radius:16px 16px 16px 4px;padding:18px 22px;font-size:19px;line-height:1.5;white-space:pre-wrap}
-.row{display:flex;gap:8px;margin-top:8px}.btn{flex:1;text-align:center;background:#1E2F4D;border:1px solid #2F4870;border-radius:10px;padding:11px;font-size:18px;font-weight:600}
-.term{background:#0B1322;border:1px solid #22314B;border-radius:14px;padding:0 0 18px;font-size:17px;line-height:1.45;white-space:pre;overflow:hidden}
-.bar{background:#111C30;height:38px;display:flex;align-items:center;gap:8px;padding-left:16px;margin-bottom:14px}.bar i{width:12px;height:12px;border-radius:50%;background:#33445F}
-blockquote{border-left:4px solid #34D399;background:#10B98118;border-radius:6px;padding:6px 12px;margin:0}
-.in{padding:0 22px}.c{color:#67E8F9}.g{color:#34D399}.d{color:#7C8CA5}"""
-
+BASE = Path(HERE).as_uri() + "/"
 
 
 def texts(lang):
@@ -46,7 +40,6 @@ class Pictures:
             fill(b["report_jobs"], projects=6, jobs=2), f"🟡 1. {updates}\n🟡 2. {self.scan['title_ssh_passwords']}",
             fill(b["report_time"], time="2027-01-08 09:00")]))
         self.login = message(fill(b["login_danger"], server=server, count=214, user="root", ip=ip, method=b["login_password"], time=at), [about])
-        self.short_login = message(fill(b["login_danger"], server=server, count=214, user="root", ip=ip, method=b["login_password"], time=at).split("\n\n<b>")[0], [about])
         self.card = message("\n".join([fill(b["ip_title"], ip=ip), ""] + [fill(b["ip_" + key], value=value) for key, value in (
             ("country", "🇳🇱 NL"), ("city", "Amsterdam"), ("provider", "EXAMPLE-NET"), ("network", "EXAMPLE (203.0.113.0/24)"),
             ("abuse", "<code>abuse@example.net</code>"))] + ["", fill(b["ip_here"], logins=1, failed=214)]), [b["button_block"]], [b["button_allow"]])
@@ -75,34 +68,22 @@ def shot(name, size, body, scale=1):
     with tempfile.TemporaryDirectory() as tmp:
         page = f"{tmp}/p.html"
         with open(page, "w") as f:
-            f.write(f'<!doctype html><meta charset="utf-8"><style>{CSS}</style>{body}')
+            f.write(f'<!doctype html><meta charset="utf-8"><base href="{BASE}"><link rel="stylesheet" href="readme.css">{body}')
         subprocess.run(["chromium", "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={tmp}/u",
+                        "--default-background-color=00000000",
                         f"--force-device-scale-factor={scale}", f"--window-size={size[0]},{size[1]}", f"--screenshot={name}", page],
                        check=True, capture_output=True)
 
 
-WORDS = {
-    "en": {"motto": "NEVER OUTDATED. NEVER UNWATCHED.", "what": "Old versions, open ports, strangers inside:<br>you hear about it <b style='color:#fff'>first</b>, in Telegram.",
-           "chips": ("🔄 Versions", "🔌 Ports", "👥 Logins", "⛔ Blocking")},
-    "uz": {"motto": "ESKIRMASIN, BEGONA BEXABAR KIRMASIN.", "what": "Eski versiya, ochiq port, begona odam:<br>hammasini <b style='color:#fff'>birinchi siz</b> bilasiz, Telegram'da.",
-           "chips": ("🔄 Versiyalar", "🔌 Portlar", "👥 Kirishlar", "⛔ Bloklash")},
-}
-
-
 def banner(name, size, pictures):
-    words = WORDS[pictures.lang]
-    chips = "".join(f'<span style="border:1px solid #24405A;background:#0D192B;border-radius:99px;padding:9px 18px;font-size:20px">{c}</span>' for c in words["chips"])
-    shot(name, size, f"""<div style="position:relative;width:{size[0]}px;height:{size[1]}px;background:
-      radial-gradient(700px 500px at 12% 15%,#0E4A4A88,transparent),radial-gradient(700px 600px at 95% 95%,#0B4A6B88,transparent),
-      radial-gradient(#FFFFFF0D 1px,transparent 1px) 0 0/32px 32px,#070C18">
-      <div style="position:absolute;left:84px;top:50%;transform:translateY(-50%);width:800px">
-        <div style="display:flex;align-items:center;gap:26px"><div style="width:112px;height:112px;filter:drop-shadow(0 0 36px #10B98155)">{LOGO}</div>
-        <div style="font-size:82px;font-weight:800;letter-spacing:-2px">Server<span class=g>Qalqon</span></div></div>
-        <div style="margin-top:34px;letter-spacing:4px;font-weight:700;font-size:21px;color:#67E8F9;font-family:'Fira Code'">{words["motto"]}</div>
-        <div style="font-size:33px;line-height:1.4;margin-top:16px;color:#C7D3E6">{words["what"]}</div>
-        <div style="display:flex;gap:12px;margin-top:38px">{chips}</div></div>
-      <div style="position:absolute;right:56px;top:50%;transform:translateY(-50%) perspective(1600px) rotateY(-7deg) scale(.92);width:590px;display:grid;gap:22px">
-        {pictures.report}{pictures.short_login}</div></div>""")
+    subtitle = {
+        "en": "Linux monitoring · Telegram alerts",
+        "uz": "Linux nazorati · Telegram xabarlari",
+    }[pictures.lang]
+    shot(name, size, f"""<div class="banner">
+        <div class="brand">ServerQalqon</div>
+        <div class="subtitle">{subtitle}</div>
+    </div>""")
 
 
 ART = subprocess.run(["sh", "-c", f"sed -n '/^ART$/d; /ART.$/,/^ART$/p' {HERE}/../install.sh"], capture_output=True, text=True).stdout
@@ -146,19 +127,20 @@ def install(step, pictures):
 
 
 def film(name, pictures):
-    motto = f'<span class=c>{chr(10).join(ART[:6])}</span>\n<span class=g>{chr(10).join(ART[6:])}</span>\n\n  <b>{MOTTO}</b>\n\n'
+    tagline = MOTTO.replace(" / ", "\n  ")
+    motto = f'<span class=c>{chr(10).join(ART[:6])}</span>\n<span class=g>{chr(10).join(ART[6:])}</span>\n\n  <b>{tagline}</b>\n\n'
     with tempfile.TemporaryDirectory() as tmp:
         size, frames = (1100, 720), []
         for step in range(0, 25):
             body = install(step, pictures)
             whole = (motto + body).split("\n")
             shown = whole if len(whole) < 25 else body.split("\n")
-            frames.append((f'<div style="padding:24px"><div style="height:672px;display:grid">{terminal(chr(10).join(shown))}</div></div>', 2))
+            frames.append((f'<div class="film">{terminal(chr(10).join(shown))}</div>', 2))
         frames[0] = (frames[0][0], 8)
         frames[-1] = (frames[-1][0], 10)
         p = pictures
         for some in (p.report, p.package, p.ports, p.login, p.card, p.block, p.blocked):
-            frames.append((f'<div style="height:720px;display:grid;place-content:center;grid-template-columns:720px">{some}</div>', 16))
+            frames.append((f'<div class="film">{some}</div>', 16))
         with open(f"{tmp}/list", "w") as f:
             with ThreadPoolExecutor(4) as pool:
                 list(pool.map(lambda i: shot(f"{tmp}/{i}.png", size, frames[i][0]), range(len(frames))))
@@ -171,10 +153,11 @@ def film(name, pictures):
 
 def chats(folder, pictures):
     # Two in a row have the same height, so that the README shows an even table.
-    for names, height in ((("login", "address"), 700), (("package", "ports"), 620), (("report", "block"), 440)):
+    for names, height in ((("login", "address"), 692), (("package", "ports"), 630), (("report", "block"), 510)):
         for name in names:
             shot(f"{folder}/screenshots/{name}.png", (640, height),
-                 f'<div style="height:{height}px;padding:22px;display:grid;align-content:center">{getattr(pictures, "card" if name == "address" else name)}</div>', 1.5)
+                 f'<div class="chat {name}"><header><img src="logo.svg"><span class="brand">ServerQalqon</span></header>'
+                 f'{getattr(pictures, "card" if name == "address" else name)}</div>', 1.5)
 
 
 if __name__ == "__main__":

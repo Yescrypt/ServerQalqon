@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="ServerQalqon">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#67E8F9"/><stop offset="1" stop-color="#10B981"/></linearGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff5252"/><stop offset="1" stop-color="#910d19"/></linearGradient>
   </defs>
   <rect width="128" height="128" rx="28" fill="url(#g)"/>
-  <path d="M64 18 L102 31 V62 C102 86 86 102 64 111 C42 102 26 86 26 62 V31 Z" fill="#07111F"/>
-  <g fill="#D1FAE5"><rect x="42" y="42" width="44" height="12" rx="4"/><rect x="42" y="59" width="44" height="12" rx="4"/></g>
-  <g fill="#10B981"><circle cx="49" cy="48" r="2.6"/><circle cx="49" cy="65" r="2.6"/></g>
-  <path d="M53 84 l8 8 l15 -15" fill="none" stroke="#67E8F9" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M64 18 L102 31 V62 C102 86 86 102 64 111 C42 102 26 86 26 62 V31 Z" fill="#100d0e"/>
+  <g fill="#ffebcf"><rect x="42" y="42" width="44" height="12" rx="4"/><rect x="42" y="59" width="44" height="12" rx="4"/></g>
+  <g fill="#c00e1a"><circle cx="49" cy="48" r="2.6"/><circle cx="49" cy="65" r="2.6"/></g>
+  <path d="M53 84 l8 8 l15 -15" fill="none" stroke="#ff5252" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

@@ -371,7 +371,7 @@ func TestLoginsReadsAgainAfterAnError(t *testing.T) {
 	}
 }
 
-// The texts are those of login.c in util-linux 2.41 and in shadow 4.13.
+// The first text is from a real login on Debian 13, the others are those of older PAM.
 func TestLoginsAtTheConsole(t *testing.T) {
 	const exe = "/usr/bin/login"
 	read := func(console []byte, consoleErr error) (model.Logins, []string) {
@@ -396,14 +396,14 @@ func TestLoginsAtTheConsole(t *testing.T) {
 		}
 		return logins, warnings
 	}
-	lines := []string{"ROOT LOGIN ON tty1", "LOGIN ON ttyS0 BY bob", "LOGIN ON pts/1 BY bob FROM host.example", "ROOT LOGIN ON tty1 FROM host",
-		"ROOT LOGIN  on '/dev/tty1'", "LOGIN ON tty1 BY bob and more"}
+	const opened = "pam_unix(login:session): session opened for user "
+	lines := []string{opened + "apptest(uid=1002) by apptest(uid=0)", opened + "root(uid=0) by LOGIN(uid=0)", opened + "bob by (uid=0)", opened + "bob", opened + "bob and more"}
 	logins, warnings := read(journalOf(exe, lines...), nil)
 	users := []string{}
 	for _, l := range logins.Accepted {
 		users = append(users, l.Method+" "+l.User+" "+l.IP)
 	}
-	want := []string{"console root ", "password ann 192.0.2.1", "console bob ", "console bob ", "console root ", "console root ", "console  "}
+	want := []string{"console apptest ", "password ann 192.0.2.1", "console root ", "console bob ", "console bob ", "console  "}
 	if !slices.Equal(users, want) || len(warnings) != 0 {
 		t.Errorf("got  %q %q\nwant %q", users, warnings, want)
 	}

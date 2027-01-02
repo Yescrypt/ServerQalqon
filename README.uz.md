@@ -2,7 +2,7 @@
   ServerQalqon: https://github.com/Yescrypt/ServerQalqon
   Copyright (c) 2026/2027 Omadbek Xusanboyev (oultris). MIT License.
 -->
-<img src="assets/uz/banner.png" alt="ServerQalqon: Linux serveringiz qalqoni, Telegram'da" width="100%">
+<img src="assets/uz/banner.png" alt="ServerQalqon — Linux nazorati va Telegram xabarlari" width="100%">
 
 <h1 align="center">ServerQalqon: serveringiz eskirmasin, begona bexabar kirmasin</h1>
 
@@ -14,17 +14,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Yescrypt/ServerQalqon/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Yescrypt/ServerQalqon/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=0B1220"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-38BDF8?style=for-the-badge&labelColor=0B1220"></a>
-  <img alt="Ubuntu 22.04+, Debian 12+" src="https://img.shields.io/badge/Ubuntu%2022.04%2B%20·%20Debian%2012%2B-supported-22C55E?style=for-the-badge&labelColor=0B1220">
-  <a href="https://github.com/Yescrypt/ServerQalqon/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/Yescrypt/ServerQalqon?style=for-the-badge&color=10B981&labelColor=0B1220"></a>
+  <a href="https://github.com/Yescrypt/ServerQalqon/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Yescrypt/ServerQalqon/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=191516"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-A21926?style=for-the-badge&labelColor=191516"></a>
+  <img alt="Ubuntu 22.04+, Debian 12+" src="https://img.shields.io/badge/Ubuntu%2022.04%2B%20·%20Debian%2012%2B-supported-85313A?style=for-the-badge&labelColor=191516">
+  <a href="https://github.com/Yescrypt/ServerQalqon/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/Yescrypt/ServerQalqon?style=for-the-badge&color=A21926&labelColor=191516"></a>
 </p>
 
 <p align="center">
-  <img alt="Go" src="https://img.shields.io/badge/Go-00ADD8?style=flat-square&logo=go&logoColor=white">
-  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-003B57?style=flat-square&logo=sqlite&logoColor=white">
-  <img alt="Telegram" src="https://img.shields.io/badge/Telegram%20bot-26A5E4?style=flat-square&logo=telegram&logoColor=white">
-  <img alt="systemd" src="https://img.shields.io/badge/systemd-30D475?style=flat-square&logo=systemd&logoColor=white">
+  <img alt="Go" src="https://img.shields.io/badge/Go-342426?style=flat-square&logo=go&logoColor=white">
+  <img alt="SQLite" src="https://img.shields.io/badge/SQLite-342426?style=flat-square&logo=sqlite&logoColor=white">
+  <img alt="Telegram" src="https://img.shields.io/badge/Telegram%20bot-342426?style=flat-square&logo=telegram&logoColor=white">
+  <img alt="systemd" src="https://img.shields.io/badge/systemd-342426?style=flat-square&logo=systemd&logoColor=white">
 </p>
 
 <p align="center">

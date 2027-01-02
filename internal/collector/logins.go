@@ -69,16 +69,11 @@ var (
 	journalConsole = journalWriter{[]string{"login"}, []string{"/usr/bin/login", "/bin/login"}}
 )
 
-// The texts are from login.c of util-linux. The one with quotes is from that of
-// shadow, which older systems have, such as Debian 12.
-// shortcut: shadow writes nothing here about users other than root, read the
-// lines of pam_unix(login:session) if they are needed.
-var (
-	consoleRoot = regexp.MustCompile(`^ROOT LOGIN (?:ON \S+(?: FROM \S+)?| on '[^']+'(?: from '[^']+')?)$`)
-	consoleUser = regexp.MustCompile(`^LOGIN ON \S+ BY (\S+)(?: FROM \S+)?$`)
-)
+// PAM writes this line on every system and for every user. The lines of login
+// itself differ, and for some logins there is none.
+const consoleLines = `^pam_unix\(login:session\): session opened for user `
 
-const consoleLines = "^(ROOT LOGIN|LOGIN ON) "
+var consoleUser = regexp.MustCompile(consoleLines + `(\S+?)(?:\(uid=\d+\))?(?: by .*)?$`)
 
 // What the journal is asked for, the exact patterns are above.
 const failedLines = "^(Failed |Connection (closed|reset) by (authenticating|invalid) user |Disconnected from (authenticating|invalid) user )"
@@ -220,8 +215,6 @@ func parseConsole(line journalLine) model.Login {
 	login := model.Login{At: line.at, Method: "console", Unverified: line.unverified}
 	if found := consoleUser.FindStringSubmatch(line.message); found != nil {
 		login.User = model.CleanName(found[1])
-	} else if consoleRoot.MatchString(line.message) {
-		login.User = "root"
 	}
 	return login
 }

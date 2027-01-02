@@ -330,8 +330,7 @@ These cases give a warning or an "unknown" value, never "safe":
 
 These cases are silent:
 
-- Logins with Dropbear, Docker or a hosting panel, and at the console those that the journal does
-  not have (Debian 12 writes only those of root).
+- Logins with Dropbear, Docker or a hosting panel.
 - A shell that is led through a program other than `socat` and `nc`, or an encrypted tunnel, one that is
   connected to an inside address, one with a program file of another name, one that
   uses UDP or holds its connection only on another descriptor than 0, 1 and 2, and one that ended
