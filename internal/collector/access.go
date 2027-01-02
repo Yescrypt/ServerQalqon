@@ -372,11 +372,6 @@ func accessInTime(ctx context.Context, name string, work func() error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	// The home of many system accounts. Nothing can be below it, but it is on a
-	// file system that is not read, which would be a warning.
-	if projectInside(name, "/dev/null") {
-		return nil
-	}
 	err := finishInTime(accessFileTime, work)
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil

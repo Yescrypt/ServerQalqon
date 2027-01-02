@@ -63,8 +63,11 @@ func TestAccessKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := accessTestHost(t, "# x\nroot:x:0:0::/root:/bin/bash\nnobody:x:9:9::/nonexistent:/bin/false\nnull:x:8:8::/dev/null:/bin/false\n"+
+	h := accessTestHost(t, "# x\nroot:x:0:0::/root:/bin/bash\nnobody:x:9:9::/nonexistent:/bin/false\nnull:x:8:8::/dev/null:/bin/false\nsys:x:3:3::/dev:/bin/false\n"+
 		"git:x:10:10::/srv/git:/usr/sbin/nologin\nalso:x:11:11::/srv/git:/bin/sh\nann:x:1000:1000::/home/ann:/bin/sh\n+::::::\nbroken\n")
+	// On every Debian the home of "sys" is /dev, which is no reason to warn.
+	h.mounts(1, "12 10 0:12 / /dev rw - devtmpfs udev rw\n")
+	procTestFile(t, filepath.Join(h.root, "dev/null"), "")
 	procTestFile(t, filepath.Join(h.root, "root/.ssh/authorized_keys"), string(real))
 	procTestFile(t, filepath.Join(h.root, "root/.ssh/authorized_keys2"), string(real)+accessTestKey("2")+"\n")
 	procTestFile(t, filepath.Join(h.root, "srv/git/.ssh/authorized_keys"), accessTestKey("g"))

@@ -23,7 +23,7 @@ const (
 var projectLocalDisks = map[string]bool{
 	"ext2": true, "ext3": true, "ext4": true, "xfs": true, "btrfs": true, "zfs": true, "bcachefs": true,
 	"f2fs": true, "jfs": true, "reiserfs": true, "overlay": true, "aufs": true, "ecryptfs": true,
-	"tmpfs": true, "ramfs": true, "vfat": true, "exfat": true, "ntfs3": true, "squashfs": true, "erofs": true,
+	"tmpfs": true, "devtmpfs": true, "ramfs": true, "vfat": true, "exfat": true, "ntfs3": true, "squashfs": true, "erofs": true,
 }
 
 type projectMount struct {
